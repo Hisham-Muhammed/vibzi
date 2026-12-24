@@ -32,6 +32,15 @@ const STRINGS = {
     errEmpty: 'One ID box is empty — fill it or remove it.',
     photoTooLarge: 'That photo could not be read. Try a different photo.',
     copy: 'Copy', copied: 'Copied ✓',
+    navChats: 'Chats', chatsTitle: 'Chats', chat: '💬 Chat', send: 'Send',
+    block: 'Block', blockedNote: 'Blocked. You cannot message each other.',
+    noChats: 'No chats yet. Tap a person on the radar and say hi!',
+    msgPlaceholder: 'Type a message…',
+    chatNotNearby: 'They are no longer visible nearby, so a new chat cannot start now.',
+    chatRateLimited: 'Too many messages — wait a minute.',
+    chatNotSetUp: 'Chat is not set up on the server yet.',
+    chatFailed: 'Message could not be sent. Try again.',
+    confirmBlock: 'Block this person? You will not be able to message each other.',
   },
   ml: {
     tagline: 'Aduthulla aalukalude Insta & Snap IDs kaanu.',
@@ -62,6 +71,15 @@ const STRINGS = {
     errEmpty: 'Oru ID box empty aanu — fill cheyyu allenkil remove cheyyu.',
     photoTooLarge: 'Aa photo read cheyyan pattiyilla. Vere photo try cheyyu.',
     copy: 'Copy', copied: 'Copy aayi ✓',
+    navChats: 'Chats', chatsTitle: 'Chats', chat: '💬 Chat', send: 'Ayakk',
+    block: 'Block', blockedNote: 'Block cheythu. Ini message ayakkan pattilla.',
+    noChats: 'Chats onnum illa. Radar-il oru aale tap cheythu hi parayu!',
+    msgPlaceholder: 'Message type cheyyu…',
+    chatNotNearby: 'Avar ippo aduthu visible alla, puthiya chat thudangan pattilla.',
+    chatRateLimited: 'Valare kooduthal messages — oru minute wait cheyyu.',
+    chatNotSetUp: 'Server-il chat setup aayittilla.',
+    chatFailed: 'Message ayakkan pattiyilla. Veendum try cheyyu.',
+    confirmBlock: 'Ee aale block cheyyano? Pinne randu perkkum message ayakkan pattilla.',
   },
 };
 
@@ -71,6 +89,9 @@ let visible = false;
 let radius = 500;
 let heartbeatTimer = null;
 let pollTimer = null;
+let chatPollTimer = null;
+let threadPollTimer = null;
+let currentThread = null; // {chat, name, photo_url}
 const $ = id => document.getElementById(id);
 const t = () => STRINGS[lang];
 
@@ -204,6 +225,12 @@ function enterApp(user) {
   renderProfileEditor();
   renderRadarStatus();
   if (visible) { startLoops(); refreshNearby(); }
+  refreshChatBadge();
+  clearInterval(chatPollTimer);
+  chatPollTimer = setInterval(() => {
+    refreshChatBadge();
+    if (!$('section-chats').hidden) refreshChats();
+  }, 10000);
 }
 
 function renderHeader() {
@@ -218,12 +245,125 @@ function renderHeader() {
 document.querySelectorAll('.bottom-nav button').forEach(btn => {
   btn.onclick = () => {
     document.querySelectorAll('.bottom-nav button').forEach(b => b.classList.toggle('active', b === btn));
-    for (const s of ['radar', 'nearby', 'myids']) {
-      $(`section-${s}`).hidden = s !== btn.dataset.section;
-    }
-    if (btn.dataset.section !== 'myids') refreshNearby();
+    showSection(btn.dataset.section);
   };
 });
+
+function showSection(name) {
+  for (const s of ['radar', 'nearby', 'chats', 'thread', 'myids']) {
+    $(`section-${s}`).hidden = s !== name;
+  }
+  document.querySelectorAll('.bottom-nav button').forEach(b =>
+    b.classList.toggle('active', b.dataset.section === name ||
+      (name === 'thread' && b.dataset.section === 'chats')));
+  if (name !== 'thread') { clearInterval(threadPollTimer); currentThread = null; }
+  if (name === 'chats') refreshChats();
+  if (name === 'radar' || name === 'nearby') refreshNearby();
+}
+
+/* ---------- chat ---------- */
+async function refreshChatBadge() {
+  try {
+    const { unreadTotal } = await api('/api/chats');
+    const badge = $('chatBadge');
+    badge.hidden = !unreadTotal;
+    badge.textContent = unreadTotal > 99 ? '99+' : unreadTotal;
+  } catch { /* chat may not be set up yet */ }
+}
+async function refreshChats() {
+  try {
+    const { chats, unreadTotal } = await api('/api/chats');
+    const badge = $('chatBadge');
+    badge.hidden = !unreadTotal;
+    badge.textContent = unreadTotal > 99 ? '99+' : unreadTotal;
+    $('chatList').innerHTML = chats.length ? chats.map((c, i) => `
+      <div class="chat-row" data-chat-row="${i}">
+        <img class="person-photo" src="${c.photo_url || '/logo.svg'}" alt="">
+        <div class="chat-row-main">
+          <div class="person-name">${escapeHtml(c.name)}</div>
+          <div class="chat-last">${escapeHtml(c.lastBody)}</div>
+        </div>
+        ${c.unread ? `<span class="chat-unread">${c.unread}</span>` : ''}
+      </div>`).join('')
+      : `<div class="empty-note">${t().noChats}</div>`;
+    $('chatList').querySelectorAll('[data-chat-row]').forEach(row => {
+      row.onclick = () => openThread(chats[Number(row.dataset.chatRow)]);
+    });
+  } catch (e) {
+    $('chatList').innerHTML = `<div class="empty-note">${e.data?.error === 'chat-not-set-up' ? t().chatNotSetUp : t().chatFailed}</div>`;
+  }
+}
+function openThread(peer) {
+  currentThread = peer;
+  $('personSheet').hidden = true;
+  $('threadPhoto').src = peer.photo_url || '/logo.svg';
+  $('threadName').textContent = peer.name;
+  $('threadBlock').textContent = t().block;
+  $('threadSend').textContent = t().send;
+  $('threadInput').placeholder = t().msgPlaceholder;
+  $('threadError').hidden = true;
+  $('threadMessages').innerHTML = '';
+  showSection('thread');
+  loadThread();
+  clearInterval(threadPollTimer);
+  threadPollTimer = setInterval(loadThread, 5000);
+}
+async function loadThread() {
+  if (!currentThread) return;
+  try {
+    const data = await api(`/api/chats/${currentThread.chat}/messages`);
+    if (!currentThread) return;
+    $('threadName').textContent = data.peer.name;
+    $('threadPhoto').src = data.peer.photo_url || '/logo.svg';
+    const box = $('threadMessages');
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 200 ||
+      window.scrollY + window.innerHeight > document.body.scrollHeight - 300;
+    box.innerHTML = data.messages.map(m => `
+      <div class="bubble ${m.mine ? 'mine' : 'theirs'}">${escapeHtml(m.body)}
+        <div class="bubble-time">${new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+      </div>`).join('') || `<div class="empty-note">${t().noChats}</div>`;
+    if (nearBottom) window.scrollTo(0, document.body.scrollHeight);
+    refreshChatBadge();
+  } catch (e) {
+    showThreadError(e);
+  }
+}
+function showThreadError(e) {
+  const code = e.data?.error;
+  $('threadError').hidden = false;
+  $('threadError').textContent =
+    code === 'blocked' ? t().blockedNote :
+    code === 'not-nearby' ? t().chatNotNearby :
+    code === 'rate-limited' ? t().chatRateLimited :
+    code === 'chat-not-set-up' ? t().chatNotSetUp : t().chatFailed;
+}
+async function sendThreadMessage() {
+  const input = $('threadInput');
+  const body = input.value.trim();
+  if (!body || !currentThread) return;
+  input.value = '';
+  try {
+    await api(`/api/chats/${currentThread.chat}/messages`, {
+      method: 'POST', body: JSON.stringify({ body, radius }),
+    });
+    $('threadError').hidden = true;
+    await loadThread();
+    window.scrollTo(0, document.body.scrollHeight);
+  } catch (e) {
+    input.value = body;
+    showThreadError(e);
+  }
+}
+$('threadSend').onclick = sendThreadMessage;
+$('threadInput').addEventListener('keydown', e => { if (e.key === 'Enter') sendThreadMessage(); });
+$('threadBack').onclick = () => showSection('chats');
+$('threadBlock').onclick = async () => {
+  if (!currentThread || !confirm(t().confirmBlock)) return;
+  try {
+    await api(`/api/chats/${currentThread.chat}/block`, { method: 'POST', body: '{}' });
+    showSection('chats');
+  } catch (e) { showThreadError(e); }
+};
 
 /* ---------- radar / visibility ---------- */
 function renderRadarStatus() {
@@ -350,6 +490,9 @@ function openPersonSheet(p) {
     return `<a class="open-btn ${h.platform}" href="${url}" target="_blank" rel="noopener">${label} · @${escapeHtml(h.value)}</a>
             <button class="handle-chip" data-copy="${escapeHtml(h.value)}">${t().copy} @${escapeHtml(h.value)}</button>`;
   }).join('') || '<div class="empty-note">No IDs shared</div>';
+  $('sheetChat').textContent = t().chat;
+  $('sheetChat').onclick = () => openThread(
+    { chat: p.chat, name: p.name, photo_url: p.photo_url });
   $('personSheet').hidden = false;
 }
 $('sheetClose').onclick = () => { $('personSheet').hidden = true; };

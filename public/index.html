@@ -66,6 +66,28 @@
       <div id="nearbyList"></div>
     </section>
 
+    <!-- Chats section -->
+    <section id="section-chats" class="app-section" hidden>
+      <h2 class="serif section-title" data-i18n="chatsTitle"></h2>
+      <div id="chatList"></div>
+    </section>
+
+    <!-- Chat thread -->
+    <section id="section-thread" class="app-section" hidden>
+      <div class="thread-head">
+        <button id="threadBack" class="ghost-btn thread-back">‹</button>
+        <img id="threadPhoto" class="avatar" alt="">
+        <div id="threadName" class="person-name"></div>
+        <button id="threadBlock" class="ghost-btn danger thread-block"></button>
+      </div>
+      <div id="threadMessages" class="thread-messages"></div>
+      <p id="threadError" class="error" hidden></p>
+      <div class="thread-send">
+        <input id="threadInput" type="text" maxlength="500" autocomplete="off">
+        <button id="threadSend" class="primary-btn thread-send-btn"></button>
+      </div>
+    </section>
+
     <!-- My IDs section -->
     <section id="section-myids" class="app-section" hidden>
       <h2 class="serif section-title" data-i18n="myIdsTitle"></h2>
@@ -92,6 +114,7 @@
   <nav class="bottom-nav">
     <button data-section="radar" class="active"><span class="nav-icon">◎</span><span data-i18n="navRadar"></span></button>
     <button data-section="nearby"><span class="nav-icon">☰</span><span data-i18n="navNearby"></span></button>
+    <button data-section="chats"><span class="nav-icon">✉</span><span data-i18n="navChats"></span><span id="chatBadge" class="nav-badge" hidden></span></button>
     <button data-section="myids"><span class="nav-icon">◉</span><span data-i18n="navMyIds"></span></button>
   </nav>
 
@@ -103,6 +126,7 @@
       <div id="sheetName" class="person-name"></div>
       <div id="sheetDist" class="person-dist"></div>
       <div id="sheetHandles"></div>
+      <button id="sheetChat" class="primary-btn"></button>
     </div>
   </div>
 </div>

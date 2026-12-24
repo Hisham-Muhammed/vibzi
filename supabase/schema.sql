@@ -31,3 +31,29 @@ alter table public.vibzi_users enable row level security;
 -- only the service role (used by the Vibzi server) can access this table.
 
 grant select, insert, update, delete on public.vibzi_users to service_role;
+
+-- Chat: messages + blocks. Same rules as vibzi_users: RLS on, no public
+-- policies, only the server (service_role) can touch these tables.
+create table if not exists public.vibzi_messages (
+  id            bigint generated always as identity primary key,
+  sender_sub    text not null,
+  recipient_sub text not null,
+  body          text not null check (char_length(body) between 1 and 500),
+  created_at    timestamptz not null default now(),
+  read_at       timestamptz
+);
+create index if not exists vibzi_messages_pair_idx
+  on public.vibzi_messages (sender_sub, recipient_sub, created_at);
+create index if not exists vibzi_messages_recipient_idx
+  on public.vibzi_messages (recipient_sub, read_at);
+alter table public.vibzi_messages enable row level security;
+grant select, insert, update, delete on public.vibzi_messages to service_role;
+
+create table if not exists public.vibzi_blocks (
+  blocker_sub text not null,
+  blocked_sub text not null,
+  created_at  timestamptz not null default now(),
+  primary key (blocker_sub, blocked_sub)
+);
+alter table public.vibzi_blocks enable row level security;
+grant select, insert, update, delete on public.vibzi_blocks to service_role;

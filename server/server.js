@@ -25,7 +25,7 @@ if (!USE_SUPABASE) console.warn('[vibzi] Supabase not configured — using in-me
 if (SESSION_SECRET === 'dev-only-change-me') console.warn('[vibzi] SESSION_SECRET not set — set a long random value in production.');
 
 // ---------- storage layer ----------
-const mem = { users: new Map() }; // google_sub -> user record
+const mem = { users: new Map(), messages: [], blocks: [], nextMsgId: 1 }; // local-dev store
 
 async function sb(pathname, options = {}) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
@@ -68,7 +68,114 @@ const store = {
     const rows = await sb(`vibzi_users?visible_until=gt.${encodeURIComponent(now)}&select=*`);
     return rows.map(rowToUser);
   },
+  async allUsers() {
+    if (!USE_SUPABASE) return [...mem.users.values()];
+    const rows = await sb('vibzi_users?select=*');
+    return rows.map(rowToUser);
+  },
+  // --- chat ---
+  async messagesFor(sub) {
+    if (!USE_SUPABASE) {
+      return mem.messages.filter(m => m.sender_sub === sub || m.recipient_sub === sub);
+    }
+    const e = encodeURIComponent(sub);
+    const rows = await sb(`vibzi_messages?or=(sender_sub.eq.${e},recipient_sub.eq.${e})&order=created_at.desc&limit=500&select=*`);
+    return rows.map(rowToMessage).reverse();
+  },
+  async messagesBetween(a, b) {
+    if (!USE_SUPABASE) {
+      return mem.messages.filter(m =>
+        (m.sender_sub === a && m.recipient_sub === b) ||
+        (m.sender_sub === b && m.recipient_sub === a));
+    }
+    const ea = encodeURIComponent(a), eb = encodeURIComponent(b);
+    const rows = await sb(`vibzi_messages?or=(and(sender_sub.eq.${ea},recipient_sub.eq.${eb}),and(sender_sub.eq.${eb},recipient_sub.eq.${ea}))&order=created_at.asc&limit=200&select=*`);
+    return rows.map(rowToMessage);
+  },
+  async insertMessage(sender, recipient, body) {
+    if (!USE_SUPABASE) {
+      const m = { id: mem.nextMsgId++, sender_sub: sender, recipient_sub: recipient,
+                  body, created_at: Date.now(), read_at: null };
+      mem.messages.push(m); return m;
+    }
+    const rows = await sb('vibzi_messages', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ sender_sub: sender, recipient_sub: recipient, body }),
+    });
+    return rowToMessage(rows[0]);
+  },
+  async markRead(reader, sender) {
+    if (!USE_SUPABASE) {
+      for (const m of mem.messages) {
+        if (m.recipient_sub === reader && m.sender_sub === sender && !m.read_at) m.read_at = Date.now();
+      }
+      return;
+    }
+    const er = encodeURIComponent(reader), es = encodeURIComponent(sender);
+    await sb(`vibzi_messages?recipient_sub=eq.${er}&sender_sub=eq.${es}&read_at=is.null`, {
+      method: 'PATCH',
+      body: JSON.stringify({ read_at: new Date().toISOString() }),
+    });
+  },
+  async blocksFor(sub) {
+    if (!USE_SUPABASE) {
+      return mem.blocks.filter(b => b.blocker_sub === sub || b.blocked_sub === sub);
+    }
+    const e = encodeURIComponent(sub);
+    return sb(`vibzi_blocks?or=(blocker_sub.eq.${e},blocked_sub.eq.${e})&select=*`);
+  },
+  async addBlock(blocker, blocked) {
+    if (!USE_SUPABASE) {
+      if (!mem.blocks.some(b => b.blocker_sub === blocker && b.blocked_sub === blocked)) {
+        mem.blocks.push({ blocker_sub: blocker, blocked_sub: blocked });
+      }
+      return;
+    }
+    await sb('vibzi_blocks?on_conflict=blocker_sub,blocked_sub', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=ignore-duplicates' },
+      body: JSON.stringify({ blocker_sub: blocker, blocked_sub: blocked }),
+    });
+  },
 };
+
+function rowToMessage(r) {
+  return {
+    id: r.id, sender_sub: r.sender_sub, recipient_sub: r.recipient_sub,
+    body: r.body,
+    created_at: typeof r.created_at === 'number' ? r.created_at : Date.parse(r.created_at),
+    read_at: r.read_at ? Date.parse(r.read_at) : null,
+  };
+}
+
+// Opaque per-person chat id: HMAC of the google_sub. Other users never see
+// google_sub/email; the server resolves a token by recomputing it.
+function chatToken(sub) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update('chat:' + sub).digest('base64url').slice(0, 32);
+}
+async function resolveChatToken(token) {
+  if (!token || typeof token !== 'string' || token.length > 64) return null;
+  const users = await store.allUsers();
+  return users.find(u => chatToken(u.google_sub) === token) || null;
+}
+const isBlockedPair = (blocks, a, b) => blocks.some(x =>
+  (x.blocker_sub === a && x.blocked_sub === b) ||
+  (x.blocker_sub === b && x.blocked_sub === a));
+
+// Send rate limit: max 20 messages/minute/user (in-memory, per instance).
+const sendLog = new Map(); // sub -> [timestamps]
+function rateLimited(sub) {
+  const now = Date.now();
+  const arr = (sendLog.get(sub) || []).filter(ts => now - ts < 60000);
+  sendLog.set(sub, arr);
+  return arr.length >= 20;
+}
+function recordSend(sub) {
+  const arr = sendLog.get(sub) || []; arr.push(Date.now()); sendLog.set(sub, arr);
+}
+const chatNotSetUp = err => /vibzi_(messages|blocks)/.test(err.message) &&
+  /(404|PGRST205|does not exist|Could not find)/.test(err.message);
 
 function userToRow(u) {
   return {
@@ -309,12 +416,106 @@ const server = http.createServer(async (req, res) => {
         .filter(({ dist }) => dist <= radius)
         .sort((a, b) => a.dist - b.dist)
         .map(({ o, dist }) => ({
+          chat: chatToken(o.google_sub),
           name: o.name, photo_url: o.photo_url || null, handles: o.handles || [],
           distance: distanceBucket(dist), // bucket only, never exact
           ring: dist < radius / 3 ? 1 : dist < (2 * radius) / 3 ? 2 : 3,
           sector: bearingSector(user.lat, user.lng, o.lat, o.lng),
         }));
       return sendJson(res, 200, { visible: true, radius, people: others });
+    }
+    // ---------- chat ----------
+    if (p === '/api/chats' && req.method === 'GET') {
+      const user = await requireUser(req, res); if (!user) return;
+      try {
+        const [msgs, blocks, users] = await Promise.all([
+          store.messagesFor(user.google_sub), store.blocksFor(user.google_sub), store.allUsers()]);
+        const bySub = new Map(users.map(u => [u.google_sub, u]));
+        const convos = new Map();
+        for (const m of msgs) {
+          const peerSub = m.sender_sub === user.google_sub ? m.recipient_sub : m.sender_sub;
+          if (isBlockedPair(blocks, user.google_sub, peerSub)) continue;
+          const c = convos.get(peerSub) || { peerSub, last: null, unread: 0 };
+          if (!c.last || m.created_at >= c.last.created_at) c.last = m;
+          if (m.recipient_sub === user.google_sub && !m.read_at) c.unread++;
+          convos.set(peerSub, c);
+        }
+        const list = [...convos.values()]
+          .sort((a, b) => b.last.created_at - a.last.created_at)
+          .map(c => {
+            const peer = bySub.get(c.peerSub);
+            return {
+              chat: chatToken(c.peerSub),
+              name: peer?.name || 'Vibzi user', photo_url: peer?.photo_url || null,
+              lastBody: c.last.body.slice(0, 80), lastAt: c.last.created_at,
+              unread: c.unread,
+            };
+          });
+        return sendJson(res, 200, { chats: list,
+          unreadTotal: list.reduce((n, c) => n + c.unread, 0) });
+      } catch (err) {
+        if (chatNotSetUp(err)) return sendJson(res, 503, { error: 'chat-not-set-up' });
+        throw err;
+      }
+    }
+    const chatMatch = p.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(messages|block)$/);
+    if (chatMatch) {
+      const user = await requireUser(req, res); if (!user) return;
+      try {
+        const peer = await resolveChatToken(chatMatch[1]);
+        if (!peer || peer.google_sub === user.google_sub) {
+          return sendJson(res, 404, { error: 'chat-not-found' });
+        }
+        const blocks = await store.blocksFor(user.google_sub);
+        const blocked = isBlockedPair(blocks, user.google_sub, peer.google_sub);
+        if (chatMatch[2] === 'block' && req.method === 'POST') {
+          await store.addBlock(user.google_sub, peer.google_sub);
+          return sendJson(res, 200, { ok: true, blocked: true });
+        }
+        if (chatMatch[2] === 'messages' && req.method === 'GET') {
+          if (blocked) return sendJson(res, 403, { error: 'blocked' });
+          const msgs = await store.messagesBetween(user.google_sub, peer.google_sub);
+          await store.markRead(user.google_sub, peer.google_sub);
+          return sendJson(res, 200, {
+            peer: { chat: chatToken(peer.google_sub), name: peer.name,
+                    photo_url: peer.photo_url || null },
+            messages: msgs.map(m => ({
+              id: m.id, mine: m.sender_sub === user.google_sub,
+              body: m.body, created_at: m.created_at,
+            })),
+          });
+        }
+        if (chatMatch[2] === 'messages' && req.method === 'POST') {
+          if (blocked) return sendJson(res, 403, { error: 'blocked' });
+          const { body, radius } = await readBody(req);
+          const text = typeof body === 'string' ? body.trim() : '';
+          if (!text) return sendJson(res, 400, { error: 'empty-message' });
+          if (text.length > 500) return sendJson(res, 400, { error: 'message-too-long' });
+          if (rateLimited(user.google_sub)) {
+            return sendJson(res, 429, { error: 'rate-limited' });
+          }
+          // First message: both must be visible now and within radius.
+          // Existing conversations can continue even if someone hid.
+          const existing = await store.messagesBetween(user.google_sub, peer.google_sub);
+          if (!existing.length) {
+            const r = [250, 500, 1000].includes(Number(radius)) ? Number(radius) : 500;
+            const now = Date.now();
+            const bothVisible = user.visible_until > now && peer.visible_until > now &&
+              user.lat != null && peer.lat != null;
+            if (!bothVisible || haversineM(user.lat, user.lng, peer.lat, peer.lng) > r) {
+              return sendJson(res, 403, { error: 'not-nearby' });
+            }
+          }
+          recordSend(user.google_sub);
+          const m = await store.insertMessage(user.google_sub, peer.google_sub, text);
+          return sendJson(res, 200, { message: {
+            id: m.id, mine: true, body: m.body, created_at: m.created_at } });
+        }
+        return sendJson(res, 404, { error: 'not-found' });
+      } catch (err) {
+        if (chatNotSetUp(err)) return sendJson(res, 503, { error: 'chat-not-set-up' });
+        throw err;
+      }
     }
     if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'not-found' });
     return serveStatic(req, res, p);
