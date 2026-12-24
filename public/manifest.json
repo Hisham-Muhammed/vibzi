@@ -1,0 +1,12 @@
+{
+  "name": "Vibzi — people near you",
+  "short_name": "Vibzi",
+  "description": "See the Instagram & Snapchat IDs of visible people near you.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf3e3",
+  "theme_color": "#14532d",
+  "icons": [
+    { "src": "/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
