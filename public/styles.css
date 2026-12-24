@@ -10,6 +10,7 @@
   --border: #e3d5b8;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 body {
   font-family: Georgia, 'Times New Roman', serif;
   background: var(--cream);
@@ -53,7 +54,7 @@ button { font-family: inherit; cursor: pointer; }
 }
 .logo-small { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; }
 .greeting { flex: 1; min-width: 0; }
-#greetingText { font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#greetingText { font-size: 21px; line-height: 1.15; }
 .greeting-sub { color: var(--muted); font-size: 13px; }
 .avatar {
   width: 46px; height: 46px; border-radius: 50%; object-fit: cover;

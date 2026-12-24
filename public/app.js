@@ -400,6 +400,7 @@ function showProfileError(msg) {
 }
 
 $('saveProfileBtn').onclick = async () => {
+  const btn = $('saveProfileBtn'); btn.disabled = true; btn.textContent = 'Saving…';
   const handles = [...$('handlesEditor').querySelectorAll('.handle-row')].map(row => ({
     platform: row.dataset.platform,
     value: row.querySelector('input').value,
@@ -420,14 +421,17 @@ $('saveProfileBtn').onclick = async () => {
     $('profileSaved').textContent = t().saved;
     renderHeader();
     renderProfileEditor();
+    btn.textContent = 'Saved ✓';
+    setTimeout(() => { btn.textContent = t().save; }, 2000);
   } catch (err) {
+    btn.textContent = t().save;
     const e = err.data?.error;
     showProfileError(
       e === 'at-inside' ? t().errAtInside(err.data.value) :
       e === 'empty' ? t().errEmpty :
       e === 'photo-too-large' ? t().photoTooLarge :
       t().errInvalid(err.data?.value || ''));
-  }
+  } finally { btn.disabled = false; }
 };
 
 $('logoutBtn').onclick = async () => {

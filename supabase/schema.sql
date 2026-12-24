@@ -29,3 +29,5 @@ alter table public.vibzi_users enable row level security;
 
 -- Intentionally no policies for anon/authenticated roles:
 -- only the service role (used by the Vibzi server) can access this table.
+
+grant select, insert, update, delete on public.vibzi_users to service_role;
