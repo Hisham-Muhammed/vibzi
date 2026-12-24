@@ -14,6 +14,8 @@ create table if not exists public.vibzi_users (
   photo_url     text,                      -- Google photo URL or small data URL
   handles       jsonb not null default '[]'::jsonb,  -- [{platform, value}] instagram/snapchat only
   gender        text check (gender in ('female', 'male')),  -- optional, self-declared; null = not set
+  status        text,                      -- optional short status mood (<=60 chars)
+  campus        text,                      -- optional campus/college name (<=60 chars)
   lat           double precision,          -- last fix; never sent to other users
   lng           double precision,
   visible_until timestamptz,               -- null/past = hidden (auto-hide)
@@ -62,3 +64,7 @@ grant select, insert, update, delete on public.vibzi_blocks to service_role;
 -- Existing installs: add the optional gender column (safe to re-run).
 alter table public.vibzi_users
   add column if not exists gender text check (gender in ('female', 'male'));
+
+-- Existing installs: optional status mood + campus (safe to re-run).
+alter table public.vibzi_users add column if not exists status text;
+alter table public.vibzi_users add column if not exists campus text;

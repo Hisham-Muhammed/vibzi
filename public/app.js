@@ -45,6 +45,16 @@ const STRINGS = {
     chatNotSetUp: 'Chat is not set up on the server yet.',
     chatFailed: 'Message could not be sent. Try again.',
     confirmBlock: 'Block this person? You will not be able to message each other.',
+    wave: '👋 Wave', waveSent: 'Wave sent 👋',
+    waveCooldown: 'You already waved at them recently. Try again in an hour.',
+    statusLabel: 'Status mood (optional)', statusPlaceholder: 'e.g. Chai kudikkaan aarelum? ☕',
+    campusLabel: 'Campus / college (optional)', campusPlaceholder: 'e.g. St. Aloysius College',
+    campusOnly: '🎓 My campus only',
+    campusNeed: 'Add your campus in My IDs first.',
+    invite: '📲 Invite friends',
+    inviteCopied: 'Invite link copied ✓',
+    shareText: 'Join me on Vibzi — see the Insta/Snap IDs of people near you 👋 https://vibzi.onrender.com',
+    newPerson: 'New person near you 👋',
   },
   ml: {
     tagline: 'Aduthulla aalukalude Insta & Snap IDs kaanu.',
@@ -88,6 +98,16 @@ const STRINGS = {
     chatNotSetUp: 'Server-il chat setup aayittilla.',
     chatFailed: 'Message ayakkan pattiyilla. Veendum try cheyyu.',
     confirmBlock: 'Ee aale block cheyyano? Pinne randu perkkum message ayakkan pattilla.',
+    wave: '👋 Wave ayakk', waveSent: 'Wave ayachu 👋',
+    waveCooldown: 'Avarodu ippol wave ayachittundu. Oru hour kazhinju try cheyyu.',
+    statusLabel: 'Status mood (optional aanu)', statusPlaceholder: 'eg: Chai kudikkaan aarelum? ☕',
+    campusLabel: 'Campus / college (optional aanu)', campusPlaceholder: 'eg: St. Aloysius College',
+    campusOnly: '🎓 Ente campus mathram',
+    campusNeed: 'Aadyam My IDs-il ninte campus add cheyyu.',
+    invite: '📲 Friends-ine invite cheyyu',
+    inviteCopied: 'Invite link copy aayi ✓',
+    shareText: 'Vibzi-il join cheyyu — aduthulla aalukalude Insta/Snap IDs kaanam 👋 https://vibzi.onrender.com',
+    newPerson: 'Puthiya aal aduthu vannu 👋',
   },
 };
 
@@ -96,6 +116,9 @@ let me = null;            // {name, photo_url, handles}
 let visible = false;
 let radius = 500;
 let genderFilter = 'all'; // 'all' | 'female' | 'male' (client-side filter)
+let campusOnly = false;   // show only people whose campus matches mine
+let seenPeople = null;    // chat tokens from previous poll; null = baseline
+let audioCtx = null;      // created/resumed on first user gesture
 let heartbeatTimer = null;
 let pollTimer = null;
 let chatPollTimer = null;
@@ -179,6 +202,9 @@ function applyLanguage() {
   $('logoutBtn').textContent = t().logout;
   $('goVisibleBtn').textContent = t().goVisible;
   $('hideBtn').textContent = t().hideMe;
+  $('inviteBtn').textContent = t().invite;
+  $('statusInput').placeholder = t().statusPlaceholder;
+  $('campusInput').placeholder = t().campusPlaceholder;
   renderLangToggles();
   if (me) { renderHeader(); renderRadarStatus(); }
 }
@@ -381,6 +407,46 @@ $('threadBlock').onclick = async () => {
   } catch (e) { showThreadError(e); }
 };
 
+/* ---------- toast / invite / new-person alert ---------- */
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 3500);
+}
+// WebAudio needs a user gesture first; arm it on any tap.
+document.addEventListener('pointerdown', () => {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch { /* no audio — toast/vibrate still work */ }
+});
+function beep() {
+  try {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + 0.35);
+  } catch { /* ignore */ }
+}
+async function inviteFriends() {
+  const text = t().shareText;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Vibzi', text }); return; }
+    catch (e) { if (e.name === 'AbortError') return; /* fall through to copy */ }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(t().inviteCopied);
+  } catch { showToast(text); }
+}
+$('inviteBtn').onclick = inviteFriends;
+
 /* ---------- radar / visibility ---------- */
 function renderRadarStatus() {
   $('radarStatus').textContent = visible ? t().radarOn : t().radarOff;
@@ -408,6 +474,7 @@ async function goVisible() {
       }),
     });
     visible = true;
+    seenPeople = null; // first poll is the baseline — no alert
     renderRadarStatus();
     startLoops();
     refreshNearby();
@@ -443,6 +510,7 @@ $('goVisibleBtn').onclick = goVisible;
 $('hideBtn').onclick = async () => {
   await api('/api/visible/hide', { method: 'POST', body: '{}' }).catch(() => {});
   visible = false;
+  seenPeople = null;
   stopLoops();
   renderRadarStatus();
   renderPeople([]);
@@ -450,6 +518,7 @@ $('hideBtn').onclick = async () => {
 $('radiusRow').querySelectorAll('button').forEach(b => {
   b.onclick = () => {
     radius = Number(b.dataset.radius);
+    seenPeople = null;
     $('radiusRow').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
     refreshNearby();
   };
@@ -464,12 +533,34 @@ document.querySelectorAll('[data-gender-filter]').forEach(b => {
   };
 });
 
+document.querySelectorAll('[data-campus-toggle]').forEach(b => {
+  b.onclick = () => {
+    if (!campusOnly && !me?.campus) { showToast(t().campusNeed); return; }
+    campusOnly = !campusOnly;
+    document.querySelectorAll('[data-campus-toggle]').forEach(x => {
+      x.classList.toggle('active', campusOnly);
+      x.setAttribute('aria-pressed', String(campusOnly));
+    });
+    renderPeople(lastPeopleAll);
+  };
+});
+
 async function refreshNearby() {
   if (!visible) { renderPeople([]); return; }
   try {
     const data = await api(`/api/nearby?radius=${radius}`);
     if (!data.visible) { visible = false; stopLoops(); renderRadarStatus(); }
-    renderPeople(data.people || []);
+    const people = data.people || [];
+    if (visible) {
+      const tokens = new Set(people.map(p => p.chat));
+      if (seenPeople && people.some(p => !seenPeople.has(p.chat))) {
+        showToast(t().newPerson);
+        try { navigator.vibrate?.([80, 40, 80]); } catch { /* ignore */ }
+        beep();
+      }
+      seenPeople = tokens;
+    }
+    renderPeople(people);
   } catch { /* transient; next poll retries */ }
 }
 
@@ -478,8 +569,11 @@ let lastPeopleAll = []; // full nearby response, for re-filtering
 function renderPeople(people) {
   lastPeopleAll = people;
   // People who didn't set gender show only under All.
-  people = genderFilter === 'all' ? people
-    : people.filter(p => p.gender === genderFilter);
+  if (genderFilter !== 'all') people = people.filter(p => p.gender === genderFilter);
+  if (campusOnly && me?.campus) {
+    const mine = me.campus.trim().toLowerCase();
+    people = people.filter(p => (p.campus || '').trim().toLowerCase() === mine);
+  }
   lastPeople = people;
   // Radar dots: schematic ring + 8-sector bearing, photo on the dot.
   $('radarDots').innerHTML = people.map(p => {
@@ -496,12 +590,15 @@ function renderPeople(people) {
       <div>
         <div class="person-name">${escapeHtml(p.name)}</div>
         <div class="person-dist">${p.distance}</div>
+        ${p.status ? `<div class="person-status">${escapeHtml(p.status)}</div>` : ''}
+        ${p.campus ? `<div class="person-campus">🎓 ${escapeHtml(p.campus)}</div>` : ''}
         ${p.handles.map(h => handleChip(h)).join('')}
       </div>
     </div>`).join('')
     : `<div class="empty-note">${!visible ? t().radarOff
         : lastPeopleAll.length ? t().nobodyFilter
-        : t().nobodyNear + '<br>' + t().nobodyHint}</div>`;
+        : t().nobodyNear + '<br>' + t().nobodyHint +
+          `<br><button class="ghost-btn invite-empty" data-invite>${t().invite}</button>`}</div>`;
 }
 
 function handleChip(h) {
@@ -522,6 +619,35 @@ function openPersonSheet(p) {
     return `<a class="open-btn ${h.platform}" href="${url}" target="_blank" rel="noopener">${label} · @${escapeHtml(h.value)}</a>
             <button class="handle-chip" data-copy="${escapeHtml(h.value)}">${t().copy} @${escapeHtml(h.value)}</button>`;
   }).join('') || '<div class="empty-note">No IDs shared</div>';
+  $('sheetStatus').hidden = !p.status;
+  $('sheetStatus').textContent = p.status || '';
+  $('sheetCampus').hidden = !p.campus;
+  $('sheetCampus').textContent = p.campus ? `🎓 ${p.campus}` : '';
+  $('sheetMsg').hidden = true;
+  const waveBtn = $('sheetWave');
+  waveBtn.textContent = t().wave;
+  waveBtn.disabled = false;
+  waveBtn.onclick = async () => {
+    waveBtn.disabled = true;
+    try {
+      await api(`/api/chats/${p.chat}/wave`, {
+        method: 'POST', body: JSON.stringify({ radius }),
+      });
+      $('sheetMsg').hidden = false;
+      $('sheetMsg').textContent = t().waveSent;
+      showToast(t().waveSent);
+    } catch (e) {
+      const code = e.data?.error;
+      $('sheetMsg').hidden = false;
+      $('sheetMsg').textContent =
+        code === 'wave-cooldown' ? t().waveCooldown :
+        code === 'not-nearby' ? t().chatNotNearby :
+        code === 'blocked' ? t().blockedNote :
+        code === 'rate-limited' ? t().chatRateLimited :
+        code === 'chat-not-set-up' ? t().chatNotSetUp : t().chatFailed;
+      waveBtn.disabled = false;
+    }
+  };
   $('sheetChat').textContent = t().chat;
   $('sheetChat').onclick = () => openThread(
     { chat: p.chat, name: p.name, photo_url: p.photo_url });
@@ -532,6 +658,7 @@ $('personSheet').addEventListener('click', e => {
   if (e.target === $('personSheet')) $('personSheet').hidden = true;
 });
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-invite]')) { inviteFriends(); return; }
   const card = e.target.closest('[data-person]');
   if (card && lastPeople[Number(card.dataset.person)]) {
     openPersonSheet(lastPeople[Number(card.dataset.person)]);
@@ -563,6 +690,8 @@ function handleRow(platform, value = '') {
 function renderProfileEditor() {
   $('nameInput').value = me.name || '';
   $('genderSelect').value = me.gender || '';
+  $('statusInput').value = me.status || '';
+  $('campusInput').value = me.campus || '';
   $('profilePhotoPreview').src = me.photo_url || '/logo.svg';
   const editor = $('handlesEditor');
   editor.innerHTML = '';
@@ -610,6 +739,8 @@ $('saveProfileBtn').onclick = async () => {
       body: JSON.stringify({
         name: $('nameInput').value,
         gender: $('genderSelect').value || null,
+        status: $('statusInput').value.trim() || null,
+        campus: $('campusInput').value.trim() || null,
         handles,
         ...(pendingPhoto !== undefined ? { photo_url: pendingPhoto } : {}),
       }),

@@ -70,6 +70,9 @@
         <button data-gender-filter="female" data-i18n="filterFemale"></button>
         <button data-gender-filter="male" data-i18n="filterMale"></button>
       </div>
+      <div class="gender-filter-row campus-row">
+        <button data-campus-toggle aria-pressed="false" data-i18n="campusOnly"></button>
+      </div>
       <p id="radarStatus" class="status"></p>
       <button id="goVisibleBtn" class="primary-btn"></button>
       <button id="hideBtn" class="ghost-btn" hidden></button>
@@ -82,6 +85,9 @@
         <button data-gender-filter="all" class="active" data-i18n="filterAll"></button>
         <button data-gender-filter="female" data-i18n="filterFemale"></button>
         <button data-gender-filter="male" data-i18n="filterMale"></button>
+      </div>
+      <div class="gender-filter-row campus-row">
+        <button data-campus-toggle aria-pressed="false" data-i18n="campusOnly"></button>
       </div>
       <div id="nearbyList"></div>
     </section>
@@ -129,6 +135,12 @@
             <option value="male" data-i18n="genderMale"></option>
           </select>
         </label>
+        <label class="field"><span data-i18n="statusLabel"></span>
+          <input type="text" id="statusInput" maxlength="60">
+        </label>
+        <label class="field"><span data-i18n="campusLabel"></span>
+          <input type="text" id="campusInput" maxlength="60">
+        </label>
       </div>
       <div id="handlesEditor"></div>
       <button id="addInstaBtn" class="ghost-btn"></button>
@@ -136,6 +148,7 @@
       <p id="profileError" class="error" hidden></p>
       <p id="profileSaved" class="saved" hidden></p>
       <button id="saveProfileBtn" class="primary-btn"></button>
+      <button id="inviteBtn" class="ghost-btn"></button>
       <button id="logoutBtn" class="ghost-btn danger"></button>
     </section>
   </main>
@@ -154,12 +167,17 @@
       <img id="sheetPhoto" class="avatar large" alt="">
       <div id="sheetName" class="person-name"></div>
       <div id="sheetDist" class="person-dist"></div>
+      <div id="sheetStatus" class="person-status" hidden></div>
+      <div id="sheetCampus" class="person-campus" hidden></div>
       <div id="sheetHandles"></div>
+      <button id="sheetWave" class="ghost-btn sheet-wave"></button>
       <button id="sheetChat" class="primary-btn"></button>
+      <p id="sheetMsg" class="saved" hidden></p>
     </div>
   </div>
 </div>
 
+<div id="toast" class="toast" hidden></div>
 <script src="/app.js"></script>
 </body>
 </html>

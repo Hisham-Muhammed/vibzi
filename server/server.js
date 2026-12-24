@@ -59,17 +59,20 @@ const store = {
       headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
       body: JSON.stringify(body),
     });
-    try {
-      return rowToUser((await post(row))[0]);
-    } catch (err) {
-      // Live DB may not have the optional gender column yet (user hasn't
-      // run the ALTER TABLE). Retry without it so login/profile/visibility
-      // keep working; gender simply won't persist until the SQL is run.
-      if ('gender' in row && isGenderColumnError(err)) {
-        const { gender, ...rest } = row;
-        return rowToUser((await post(rest))[0]);
+    // Live DB may not have optional columns yet (gender/status/campus —
+    // user hasn't run the ALTER TABLEs). Retry stripping whichever named
+    // column is missing so login/profile/visibility keep working; that
+    // field simply won't persist until the SQL is run.
+    let body = row;
+    for (;;) {
+      try {
+        return rowToUser((await post(body))[0]);
+      } catch (err) {
+        const missing = OPTIONAL_COLUMNS.find(c => c in body && isColumnError(err, c));
+        if (!missing) throw err;
+        const { [missing]: _dropped, ...rest } = body;
+        body = rest;
       }
-      throw err;
     }
   },
   async allVisible() {
@@ -197,15 +200,25 @@ function recordSend(sub) {
 const chatNotSetUp = err => /vibzi_(messages|blocks)/.test(err.message) &&
   /(404|PGRST205|does not exist|Could not find)/.test(err.message);
 
-// PostgREST/Postgres errors when the optional gender column doesn't exist yet.
-const isGenderColumnError = err => /gender/.test(err.message) &&
+// Optional profile columns added by later migrations.
+const OPTIONAL_COLUMNS = ['gender', 'status', 'campus'];
+// PostgREST/Postgres errors when an optional column doesn't exist yet.
+const isColumnError = (err, col) => err.message.includes(col) &&
   /(PGRST204|42703|does not exist|Could not find)/.test(err.message);
+
+// Wave rate limits: max 10 waves/hour/sender, 1 wave/pair/hour.
+// DB message history is checked too, so limits survive restarts.
+const waveLog = new Map(); // sub -> [timestamps]
+const wavePairLog = new Map(); // 'sender>peer' -> timestamp
 
 function userToRow(u) {
   return {
     google_sub: u.google_sub, email: u.email, name: u.name,
-    // Only send gender when known/set; undefined = column may not exist yet.
+    // Only send optional fields when known/set; undefined = column may
+    // not exist yet in the live DB.
     ...(u.gender !== undefined ? { gender: u.gender } : {}),
+    ...(u.status !== undefined ? { status: u.status } : {}),
+    ...(u.campus !== undefined ? { campus: u.campus } : {}),
     photo_url: u.photo_url || null, handles: u.handles || [],
     lat: u.lat ?? null, lng: u.lng ?? null,
     visible_until: u.visible_until ? new Date(u.visible_until).toISOString() : null,
@@ -217,6 +230,8 @@ function rowToUser(r) {
   return {
     google_sub: r.google_sub, email: r.email, name: r.name,
     gender: 'gender' in r ? r.gender : undefined, // undefined pre-migration
+    status: 'status' in r ? r.status : undefined,
+    campus: 'campus' in r ? r.campus : undefined,
     photo_url: r.photo_url, handles: r.handles || [],
     lat: r.lat, lng: r.lng,
     visible_until: r.visible_until ? Date.parse(r.visible_until) : null,
@@ -319,6 +334,7 @@ function serveStatic(req, res, pathname) {
 
 function publicProfile(u) {
   return { name: u.name, gender: u.gender ?? null,
+           status: u.status ?? null, campus: u.campus ?? null,
            photo_url: u.photo_url || null, handles: u.handles || [] };
 }
 
@@ -357,7 +373,8 @@ const server = http.createServer(async (req, res) => {
       if (!user) {
         user = await store.upsertUser({
           google_sub: info.sub, email: info.email, name: info.name || 'Vibzi user',
-          photo_url: info.picture || null, handles: [], gender: null, lat: null, lng: null,
+          photo_url: info.picture || null, handles: [], gender: null,
+          status: null, campus: null, lat: null, lng: null,
           visible_until: null, last_fix_at: null,
         });
       }
@@ -404,6 +421,14 @@ const server = http.createServer(async (req, res) => {
         if (body.gender === null || body.gender === '') user.gender = null;
         else if (['female', 'male'].includes(body.gender)) user.gender = body.gender;
         else return sendJson(res, 400, { error: 'bad-gender' });
+      }
+      for (const field of ['status', 'campus']) {
+        if (body[field] !== undefined) {
+          if (body[field] === null || body[field] === '') user[field] = null;
+          else if (typeof body[field] === 'string') {
+            user[field] = body[field].trim().slice(0, 60) || null;
+          } else return sendJson(res, 400, { error: `bad-${field}` });
+        }
       }
       const saved = await store.upsertUser(user);
       return sendJson(res, 200, { user: publicProfile(saved) });
@@ -458,6 +483,8 @@ const server = http.createServer(async (req, res) => {
           chat: chatToken(o.google_sub),
           name: o.name, photo_url: o.photo_url || null, handles: o.handles || [],
           ...(o.gender ? { gender: o.gender } : {}), // only if they set it
+          ...(o.status ? { status: o.status } : {}),
+          ...(o.campus ? { campus: o.campus } : {}),
           distance: distanceBucket(dist), // bucket only, never exact
           ring: dist < radius / 3 ? 1 : dist < (2 * radius) / 3 ? 2 : 3,
           sector: bearingSector(user.lat, user.lng, o.lat, o.lng),
@@ -515,7 +542,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
     }
-    const chatMatch = p.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(messages|block|unblock)$/);
+    const chatMatch = p.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(messages|block|unblock|wave)$/);
     if (chatMatch) {
       const user = await requireUser(req, res); if (!user) return;
       try {
@@ -532,6 +559,43 @@ const server = http.createServer(async (req, res) => {
         if (chatMatch[2] === 'unblock' && req.method === 'POST') {
           await store.removeBlock(user.google_sub, peer.google_sub);
           return sendJson(res, 200, { ok: true, blocked: false });
+        }
+        if (chatMatch[2] === 'wave' && req.method === 'POST') {
+          if (blocked) return sendJson(res, 403, { error: 'blocked' });
+          const { radius } = await readBody(req);
+          // Wave always requires both visible now and within radius,
+          // even if a conversation already exists.
+          const r = [250, 500, 1000, 2000, 5000, 10000].includes(Number(radius)) ? Number(radius) : 500;
+          const now = Date.now();
+          const bothVisible = user.visible_until > now && peer.visible_until > now &&
+            user.lat != null && peer.lat != null;
+          if (!bothVisible || haversineM(user.lat, user.lng, peer.lat, peer.lng) > r) {
+            return sendJson(res, 403, { error: 'not-nearby' });
+          }
+          const hourAgo = now - 3600000;
+          const pairKey = `${user.google_sub}>${peer.google_sub}`;
+          if ((wavePairLog.get(pairKey) || 0) > hourAgo) {
+            return sendJson(res, 429, { error: 'wave-cooldown' });
+          }
+          const myWaves = (waveLog.get(user.google_sub) || []).filter(ts => ts > hourAgo);
+          if (myWaves.length >= 10) {
+            return sendJson(res, 429, { error: 'rate-limited' });
+          }
+          // DB-backed check (survives restarts): recent waves in history.
+          const history = await store.messagesFor(user.google_sub);
+          const dbWaves = history.filter(m => m.sender_sub === user.google_sub &&
+            m.body === '👋 Wave' && m.created_at > hourAgo);
+          if (dbWaves.some(m => m.recipient_sub === peer.google_sub)) {
+            return sendJson(res, 429, { error: 'wave-cooldown' });
+          }
+          if (dbWaves.length >= 10) {
+            return sendJson(res, 429, { error: 'rate-limited' });
+          }
+          const m = await store.insertMessage(user.google_sub, peer.google_sub, '👋 Wave');
+          wavePairLog.set(pairKey, now);
+          waveLog.set(user.google_sub, [...myWaves, now]);
+          return sendJson(res, 200, { ok: true, message: {
+            id: m.id, mine: true, body: m.body, created_at: m.created_at } });
         }
         if (chatMatch[2] === 'messages' && req.method === 'GET') {
           if (blocked) return sendJson(res, 403, { error: 'blocked' });
