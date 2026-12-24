@@ -138,6 +138,14 @@ const store = {
       body: JSON.stringify({ blocker_sub: blocker, blocked_sub: blocked }),
     });
   },
+  async removeBlock(blocker, blocked) {
+    if (!USE_SUPABASE) {
+      mem.blocks = mem.blocks.filter(b => !(b.blocker_sub === blocker && b.blocked_sub === blocked));
+      return;
+    }
+    await sb(`vibzi_blocks?blocker_sub=eq.${encodeURIComponent(blocker)}&blocked_sub=eq.${encodeURIComponent(blocked)}`,
+      { method: 'DELETE' });
+  },
 };
 
 function rowToMessage(r) {
@@ -458,7 +466,24 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
     }
-    const chatMatch = p.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(messages|block)$/);
+    if (p === '/api/blocks' && req.method === 'GET') {
+      const user = await requireUser(req, res); if (!user) return;
+      try {
+        const [blocks, users] = await Promise.all([
+          store.blocksFor(user.google_sub), store.allUsers()]);
+        const bySub = new Map(users.map(u => [u.google_sub, u]));
+        const list = blocks.filter(b => b.blocker_sub === user.google_sub).map(b => {
+          const peer = bySub.get(b.blocked_sub);
+          return { chat: chatToken(b.blocked_sub), name: peer?.name || 'Vibzi user',
+                   photo_url: peer?.photo_url || null };
+        });
+        return sendJson(res, 200, { blocked: list });
+      } catch (err) {
+        if (chatNotSetUp(err)) return sendJson(res, 503, { error: 'chat-not-set-up' });
+        throw err;
+      }
+    }
+    const chatMatch = p.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(messages|block|unblock)$/);
     if (chatMatch) {
       const user = await requireUser(req, res); if (!user) return;
       try {
@@ -471,6 +496,10 @@ const server = http.createServer(async (req, res) => {
         if (chatMatch[2] === 'block' && req.method === 'POST') {
           await store.addBlock(user.google_sub, peer.google_sub);
           return sendJson(res, 200, { ok: true, blocked: true });
+        }
+        if (chatMatch[2] === 'unblock' && req.method === 'POST') {
+          await store.removeBlock(user.google_sub, peer.google_sub);
+          return sendJson(res, 200, { ok: true, blocked: false });
         }
         if (chatMatch[2] === 'messages' && req.method === 'GET') {
           if (blocked) return sendJson(res, 403, { error: 'blocked' });

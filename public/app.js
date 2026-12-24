@@ -33,7 +33,7 @@ const STRINGS = {
     photoTooLarge: 'That photo could not be read. Try a different photo.',
     copy: 'Copy', copied: 'Copied ✓',
     navChats: 'Chats', chatsTitle: 'Chats', chat: '💬 Chat', send: 'Send',
-    block: 'Block', blockedNote: 'Blocked. You cannot message each other.',
+    block: 'Block', unblock: 'Unblock', blockedTitle: 'Blocked', blockedNote: 'Blocked. You cannot message each other.',
     noChats: 'No chats yet. Tap a person on the radar and say hi!',
     msgPlaceholder: 'Type a message…',
     chatNotNearby: 'They are no longer visible nearby, so a new chat cannot start now.',
@@ -72,7 +72,7 @@ const STRINGS = {
     photoTooLarge: 'Aa photo read cheyyan pattiyilla. Vere photo try cheyyu.',
     copy: 'Copy', copied: 'Copy aayi ✓',
     navChats: 'Chats', chatsTitle: 'Chats', chat: '💬 Chat', send: 'Ayakk',
-    block: 'Block', blockedNote: 'Block cheythu. Ini message ayakkan pattilla.',
+    block: 'Block', unblock: 'Unblock', blockedTitle: 'Blocked', blockedNote: 'Block cheythu. Ini message ayakkan pattilla.',
     noChats: 'Chats onnum illa. Radar-il oru aale tap cheythu hi parayu!',
     msgPlaceholder: 'Message type cheyyu…',
     chatNotNearby: 'Avar ippo aduthu visible alla, puthiya chat thudangan pattilla.',
@@ -289,6 +289,7 @@ async function refreshChats() {
     $('chatList').querySelectorAll('[data-chat-row]').forEach(row => {
       row.onclick = () => openThread(chats[Number(row.dataset.chatRow)]);
     });
+    refreshBlocked();
   } catch (e) {
     $('chatList').innerHTML = `<div class="empty-note">${e.data?.error === 'chat-not-set-up' ? t().chatNotSetUp : t().chatFailed}</div>`;
   }
@@ -613,3 +614,25 @@ $('logoutBtn').onclick = async () => {
 };
 
 boot();
+
+async function refreshBlocked() {
+  try {
+    const { blocked } = await api('/api/blocks');
+    $('blockedTitle').hidden = !blocked.length;
+    $('blockedTitle').textContent = t().blockedTitle || 'Blocked';
+    $('blockedList').innerHTML = blocked.map((b, i) => `
+      <div class="chat-row">
+        <img class="person-photo" src="${b.photo_url || '/logo.svg'}" alt="">
+        <div class="chat-row-main"><div class="person-name">${escapeHtml(b.name)}</div></div>
+        <button class="handle-chip" data-unblock="${i}">${t().unblock || 'Unblock'}</button>
+      </div>`).join('');
+    $('blockedList').querySelectorAll('[data-unblock]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        await api(`/api/chats/${blocked[Number(btn.dataset.unblock)].chat}/unblock`,
+          { method: 'POST', body: '{}' }).catch(() => {});
+        refreshChats();
+      };
+    });
+  } catch { /* chat may not be set up yet */ }
+}
