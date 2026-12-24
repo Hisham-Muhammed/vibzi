@@ -32,7 +32,10 @@ async function sb(pathname, options = {}) {
     ...options,
     headers: {
       apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${SUPABASE_KEY}`,
+      // New sb_secret_ keys are not JWTs: sending one as a Bearer token is
+      // rejected by PostgREST. Only legacy JWT service-role keys go in
+      // the Authorization header; sb_secret_ works via apikey alone.
+      ...(SUPABASE_KEY.startsWith('sb_') ? {} : { Authorization: `Bearer ${SUPABASE_KEY}` }),
       'Content-Type': 'application/json',
       ...(options.headers || {}),
     },

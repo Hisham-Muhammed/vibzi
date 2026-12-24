@@ -171,9 +171,9 @@ async function initGoogle() {
             method: 'POST', body: JSON.stringify({ credential }),
           });
           enterApp(user);
-        } catch {
+        } catch (e) {
           $('loginError').hidden = false;
-          $('loginError').textContent = t().loginFailed;
+          $('loginError').textContent = t().loginFailed + (e && e.message ? ` (${e.message})` : '');
         }
       },
     });
