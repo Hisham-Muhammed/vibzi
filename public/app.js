@@ -1,0 +1,439 @@
+'use strict';
+/* Vibzi frontend: login first (Google Identity Services), then Radar /
+   Nearby / My IDs sections. English/Malayalam toggle, default English. */
+
+const STRINGS = {
+  en: {
+    tagline: 'See the Insta & Snap IDs of people near you.',
+    loginTitle: 'Log in to continue',
+    privacyNote: 'Your exact location is never shown to anyone — only an approximate distance, and only while you are visible too.',
+    greetingSub: 'Who is around you today?',
+    morning: 'Good morning', afternoon: 'Good afternoon',
+    evening: 'Good evening', night: 'Good night',
+    navRadar: 'Radar', navNearby: 'Nearby', navMyIds: 'My IDs',
+    nearbyTitle: 'People near you', myIdsTitle: 'My IDs',
+    changePhoto: 'Change photo', yourName: 'Your name',
+    addInsta: '+ Add Instagram ID', addSnap: '+ Add Snapchat ID',
+    save: 'Save', saved: 'Saved ✓', logout: 'Log out',
+    goVisible: 'Go visible', hideMe: 'Hide me',
+    radarOff: 'Radar is off. Tap Go visible to see people near you.',
+    radarOn: 'You are visible. People within range can see your IDs.',
+    nobodyNear: 'Nobody visible near you right now.',
+    nobodyHint: 'Ask a friend nearby to open Vibzi and tap Go visible.',
+    needIds: 'Add at least one Instagram or Snapchat ID in My IDs first.',
+    locDenied: 'Location permission was denied. Allow location for this site in your browser settings, then tap Go visible again.',
+    locUnavailable: 'Your phone could not get a location. Turn on GPS/location and try again.',
+    locImprecise: 'Location is too imprecise right now. Move near a window or outdoors and try again.',
+    locJump: 'That location jump looks impossible, so it was not accepted. Try again in a minute.',
+    googleNotConfigured: 'Google login is not configured yet (GOOGLE_CLIENT_ID missing on the server). See the README setup steps.',
+    loginFailed: 'Google login failed. Please try again.',
+    errAtInside: id => `"${id}" has an @ in the middle, which is not valid in a username. Did you mean just the part before @?`,
+    errInvalid: id => `"${id}" is not a valid username. Use only letters, numbers, dots and underscores.`,
+    errEmpty: 'One ID box is empty — fill it or remove it.',
+    photoTooLarge: 'That photo could not be read. Try a different photo.',
+    copy: 'Copy', copied: 'Copied ✓',
+  },
+  ml: {
+    tagline: 'Aduthulla aalukalude Insta & Snap IDs kaanu.',
+    loginTitle: 'Continue cheyyan login cheyyu',
+    privacyNote: 'Ninte exact location aarkkum kaanikkilla — approximate distance mathram, nee visible aayirikkumbo mathram.',
+    greetingSub: 'Innu aarokke aduthundu?',
+    morning: 'Good morning', afternoon: 'Good afternoon',
+    evening: 'Good evening', night: 'Good night',
+    navRadar: 'Radar', navNearby: 'Aduthullavar', navMyIds: 'Ente IDs',
+    nearbyTitle: 'Aduthulla aalukal', myIdsTitle: 'Ente IDs',
+    changePhoto: 'Photo maattu', yourName: 'Ninte peru',
+    addInsta: '+ Instagram ID add cheyyu', addSnap: '+ Snapchat ID add cheyyu',
+    save: 'Save cheyyu', saved: 'Save aayi ✓', logout: 'Log out',
+    goVisible: 'Visible aaku', hideMe: 'Enne hide cheyyu',
+    radarOff: 'Radar off aanu. Aduthullavare kaanan Visible aaku tap cheyyu.',
+    radarOn: 'Nee visible aanu. Aduthullavarkku ninte IDs kaanam.',
+    nobodyNear: 'Ippo aduthu aarum visible alla.',
+    nobodyHint: 'Aduthulla friend-inodu Vibzi open cheythu Visible aaku tap cheyyan parayu.',
+    needIds: 'Aadyam My IDs-il oru Instagram allenkil Snapchat ID add cheyyu.',
+    locDenied: 'Location permission denied aayi. Browser settings-il ee site-inu location allow cheythu veendum try cheyyu.',
+    locUnavailable: 'Phone-inu location kittiyilla. GPS/location on aakki veendum try cheyyu.',
+    locImprecise: 'Location ippo valare imprecise aanu. Purathu poyi veendum try cheyyu.',
+    locJump: 'Aa location jump impossible aanu, athu accept cheythilla. Oru minute kazhinju try cheyyu.',
+    googleNotConfigured: 'Google login configure cheythittilla (server-il GOOGLE_CLIENT_ID illa). README setup steps nokku.',
+    loginFailed: 'Google login fail aayi. Veendum try cheyyu.',
+    errAtInside: id => `"${id}"-il naduvil @ undu, athu username-il pattilla. @-inu munpulla bhaagam mathram aano udheshichathu?`,
+    errInvalid: id => `"${id}" valid username alla. Letters, numbers, dots, underscores mathram use cheyyu.`,
+    errEmpty: 'Oru ID box empty aanu — fill cheyyu allenkil remove cheyyu.',
+    photoTooLarge: 'Aa photo read cheyyan pattiyilla. Vere photo try cheyyu.',
+    copy: 'Copy', copied: 'Copy aayi ✓',
+  },
+};
+
+let lang = localStorage.getItem('vibzi-lang') || 'en';
+let me = null;            // {name, photo_url, handles}
+let visible = false;
+let radius = 500;
+let heartbeatTimer = null;
+let pollTimer = null;
+const $ = id => document.getElementById(id);
+const t = () => STRINGS[lang];
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'error'), { data });
+  return data;
+}
+
+/* ---------- Kerala poster wallpaper (SVG, time-of-day variants) ---------- */
+function wallpaperSVG() {
+  const hour = new Date().getHours();
+  const slot = hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 20 ? 'evening' : 'night';
+  const palettes = {
+    morning:   ['#fde9c8', '#f7c873', '#e4572e', '#2e7d4f', '#14532d'],
+    afternoon: ['#dff0e2', '#a8d5a2', '#f2a541', '#2e7d4f', '#14532d'],
+    evening:   ['#fbd9b0', '#f08a4b', '#d64524', '#276749', '#0f3d22'],
+    night:     ['#1d3557', '#2a4a73', '#f7efdd', '#1d6a3c', '#0b2e1a'],
+  };
+  // 5 variants per time of day; per-user daily pick.
+  const seedStr = (me?.name || 'vibzi') + new Date().toDateString() + slot;
+  let seed = 0; for (const c of seedStr) seed = (seed * 31 + c.charCodeAt(0)) >>> 0;
+  const variant = seed % 5;
+  const [sky, glow, sun, hill, deep] = palettes[slot];
+  const sunX = [90, 200, 310, 150, 260][variant];
+  const sunY = slot === 'night' ? 42 : [58, 40, 66, 48, 36][variant];
+  const palms = [40, 120, 300, 360, 210].slice(0, 3 + (variant % 3));
+  const palm = x => `
+    <path d="M${x} 150 Q${x + 6} 105 ${x + 2} 78" stroke="${deep}" stroke-width="5" fill="none" stroke-linecap="round"/>
+    ${[-38, -18, 0, 18, 38].map(a =>
+      `<path d="M${x + 2} 78 Q${x + 2 + a} ${58 - Math.abs(a) / 3} ${x + 2 + a * 1.7} ${76 + Math.abs(a) / 2}" stroke="${deep}" stroke-width="4" fill="none" stroke-linecap="round"/>`).join('')}`;
+  return `<svg viewBox="0 0 400 160" role="img" aria-label="Kerala poster">
+    <rect width="400" height="160" fill="${sky}"/>
+    <circle cx="${sunX}" cy="${sunY}" r="46" fill="${glow}" opacity="0.55"/>
+    <circle cx="${sunX}" cy="${sunY}" r="26" fill="${sun}"/>
+    <path d="M0 118 Q100 92 210 112 T400 104 V160 H0 Z" fill="${hill}"/>
+    <path d="M0 138 Q120 122 240 134 T400 130 V160 H0 Z" fill="${deep}"/>
+    <path d="M0 146 Q200 136 400 144 V160 H0 Z" fill="${slot === 'night' ? '#274b63' : '#7fb8a4'}" opacity="0.85"/>
+    ${palms.map(palm).join('')}
+    <g transform="translate(${[60, 250, 150, 320, 90][variant]} 116)">
+      <rect x="0" y="0" width="52" height="20" rx="4" fill="#c93b22"/>
+      <rect x="4" y="4" width="9" height="8" fill="#f7efdd"/><rect x="16" y="4" width="9" height="8" fill="#f7efdd"/>
+      <rect x="28" y="4" width="9" height="8" fill="#f7efdd"/><rect x="40" y="4" width="8" height="8" fill="#f7efdd"/>
+      <circle cx="12" cy="21" r="5" fill="#22301f"/><circle cx="40" cy="21" r="5" fill="#22301f"/>
+    </g>
+    <path d="M${[300, 70, 330, 180, 240][variant]} 148 q14 6 34 0 l-5 6 h-24 Z" fill="${deep}"/>
+  </svg>`;
+}
+
+function greetingWord() {
+  const h = new Date().getHours();
+  return h < 5 ? t().night : h < 12 ? t().morning : h < 17 ? t().afternoon : h < 20 ? t().evening : t().night;
+}
+
+/* ---------- language ---------- */
+function renderLangToggles() {
+  for (const id of ['langToggleLogin', 'langToggleApp']) {
+    $(id).innerHTML = ['en', 'ml'].map(l =>
+      `<button data-lang="${l}" class="${l === lang ? 'active' : ''}">${l === 'en' ? 'English' : 'മലയാളം'}</button>`).join('');
+    $(id).querySelectorAll('button').forEach(b => b.onclick = () => {
+      lang = b.dataset.lang;
+      localStorage.setItem('vibzi-lang', lang);
+      applyLanguage();
+    });
+  }
+}
+function applyLanguage() {
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t()[el.dataset.i18n] || ''; });
+  $('addInstaBtn').textContent = t().addInsta;
+  $('addSnapBtn').textContent = t().addSnap;
+  $('saveProfileBtn').textContent = t().save;
+  $('logoutBtn').textContent = t().logout;
+  $('goVisibleBtn').textContent = t().goVisible;
+  $('hideBtn').textContent = t().hideMe;
+  renderLangToggles();
+  if (me) { renderHeader(); renderRadarStatus(); }
+}
+
+/* ---------- auth ---------- */
+async function initGoogle() {
+  const { googleClientId } = await api('/api/config');
+  if (!googleClientId) {
+    $('loginError').hidden = false;
+    $('loginError').textContent = t().googleNotConfigured;
+    return;
+  }
+  const tryInit = () => {
+    if (!window.google?.accounts?.id) return setTimeout(tryInit, 300);
+    google.accounts.id.initialize({
+      client_id: googleClientId,
+      callback: async ({ credential }) => {
+        try {
+          const { user } = await api('/api/auth/google', {
+            method: 'POST', body: JSON.stringify({ credential }),
+          });
+          enterApp(user);
+        } catch {
+          $('loginError').hidden = false;
+          $('loginError').textContent = t().loginFailed;
+        }
+      },
+    });
+    google.accounts.id.renderButton($('googleBtn'),
+      { theme: 'outline', size: 'large', shape: 'pill', locale: lang === 'ml' ? 'ml' : 'en' });
+  };
+  tryInit();
+}
+
+async function boot() {
+  $('heroArtLogin').innerHTML = wallpaperSVG();
+  applyLanguage();
+  try {
+    const data = await api('/api/me');
+    visible = data.visible;
+    enterApp(data.user);
+  } catch {
+    $('loginPage').hidden = false;
+    initGoogle();
+  }
+}
+
+function enterApp(user) {
+  me = user;
+  $('loginPage').hidden = true;
+  $('appPage').hidden = false;
+  renderHeader();
+  renderProfileEditor();
+  renderRadarStatus();
+  if (visible) { startLoops(); refreshNearby(); }
+}
+
+function renderHeader() {
+  $('wallpaper').innerHTML = wallpaperSVG();
+  const first = (me.name || '').split(' ')[0];
+  $('greetingText').textContent = `${greetingWord()}, ${first}`;
+  $('headerPhoto').src = me.photo_url || '/logo.svg';
+  $('radarCentre').src = me.photo_url || '/logo.svg';
+}
+
+/* ---------- sections ---------- */
+document.querySelectorAll('.bottom-nav button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.bottom-nav button').forEach(b => b.classList.toggle('active', b === btn));
+    for (const s of ['radar', 'nearby', 'myids']) {
+      $(`section-${s}`).hidden = s !== btn.dataset.section;
+    }
+    if (btn.dataset.section !== 'myids') refreshNearby();
+  };
+});
+
+/* ---------- radar / visibility ---------- */
+function renderRadarStatus() {
+  $('radarStatus').textContent = visible ? t().radarOn : t().radarOff;
+  $('goVisibleBtn').hidden = visible;
+  $('hideBtn').hidden = !visible;
+}
+
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject({ code: 2 });
+    navigator.geolocation.getCurrentPosition(resolve, reject,
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  });
+}
+
+async function goVisible() {
+  if (!me.handles?.length) { $('radarStatus').textContent = t().needIds; return; }
+  try {
+    const pos = await getPosition();
+    await api('/api/visible', {
+      method: 'POST',
+      body: JSON.stringify({
+        lat: pos.coords.latitude, lng: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+      }),
+    });
+    visible = true;
+    renderRadarStatus();
+    startLoops();
+    refreshNearby();
+  } catch (err) {
+    $('radarStatus').textContent =
+      err.code === 1 ? t().locDenied :
+      err.data?.error === 'location-too-imprecise' ? t().locImprecise :
+      err.data?.error === 'location-jump' ? t().locJump :
+      t().locUnavailable;
+  }
+}
+
+function startLoops() {
+  stopLoops();
+  // Heartbeat keeps you visible (server auto-hides 5 min after last fix).
+  heartbeatTimer = setInterval(async () => {
+    if (!visible) return;
+    try {
+      const pos = await getPosition();
+      await api('/api/visible', {
+        method: 'POST',
+        body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
+      });
+    } catch { /* keep last fix; server expiry handles the rest */ }
+  }, 60000);
+  pollTimer = setInterval(refreshNearby, 20000);
+}
+function stopLoops() {
+  clearInterval(heartbeatTimer); clearInterval(pollTimer);
+}
+
+$('goVisibleBtn').onclick = goVisible;
+$('hideBtn').onclick = async () => {
+  await api('/api/visible/hide', { method: 'POST', body: '{}' }).catch(() => {});
+  visible = false;
+  stopLoops();
+  renderRadarStatus();
+  renderPeople([]);
+};
+$('radiusRow').querySelectorAll('button').forEach(b => {
+  b.onclick = () => {
+    radius = Number(b.dataset.radius);
+    $('radiusRow').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+    refreshNearby();
+  };
+});
+
+async function refreshNearby() {
+  if (!visible) { renderPeople([]); return; }
+  try {
+    const data = await api(`/api/nearby?radius=${radius}`);
+    if (!data.visible) { visible = false; stopLoops(); renderRadarStatus(); }
+    renderPeople(data.people || []);
+  } catch { /* transient; next poll retries */ }
+}
+
+function renderPeople(people) {
+  // Radar dots: schematic ring + 8-sector bearing, photo on the dot.
+  $('radarDots').innerHTML = people.map(p => {
+    const angle = (p.sector * 45 - 90) * Math.PI / 180;
+    const r = [0, 20, 34, 46][p.ring]; // % from centre
+    const x = 50 + r * Math.cos(angle), y = 50 + r * Math.sin(angle);
+    return `<img class="radar-dot" src="${p.photo_url || '/logo.svg'}" alt=""
+      title="${escapeHtml(p.name)} · ${p.distance}" style="left:${x}%;top:${y}%">`;
+  }).join('');
+  // Nearby cards.
+  $('nearbyList').innerHTML = people.length ? people.map(p => `
+    <div class="person-card">
+      <img class="person-photo" src="${p.photo_url || '/logo.svg'}" alt="">
+      <div>
+        <div class="person-name">${escapeHtml(p.name)}</div>
+        <div class="person-dist">${p.distance}</div>
+        ${p.handles.map(h => handleChip(h)).join('')}
+      </div>
+    </div>`).join('')
+    : `<div class="empty-note">${visible ? t().nobodyNear + '<br>' + t().nobodyHint : t().radarOff}</div>`;
+}
+
+function handleChip(h) {
+  const url = h.platform === 'instagram'
+    ? `https://instagram.com/${h.value}` : `https://www.snapchat.com/add/${h.value}`;
+  const label = `${h.platform === 'instagram' ? 'Instagram' : 'Snapchat'} · @${h.value}`;
+  return `<a class="handle-chip" href="${url}" target="_blank" rel="noopener">${label}</a>
+          <button class="handle-chip" data-copy="${h.value}">${t().copy}</button>`;
+}
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-copy]');
+  if (!btn) return;
+  navigator.clipboard?.writeText(btn.dataset.copy);
+  btn.textContent = t().copied;
+  setTimeout(() => { btn.textContent = t().copy; }, 1500);
+});
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/* ---------- My IDs / profile ---------- */
+function handleRow(platform, value = '') {
+  const row = document.createElement('div');
+  row.className = 'handle-row';
+  row.dataset.platform = platform;
+  row.innerHTML = `
+    <span class="platform">${platform === 'instagram' ? 'Instagram' : 'Snapchat'}</span>
+    <input type="text" value="${escapeHtml(value)}" placeholder="@username" autocapitalize="none" autocomplete="off">
+    <button class="remove" aria-label="Remove">×</button>`;
+  row.querySelector('.remove').onclick = () => row.remove();
+  return row;
+}
+function renderProfileEditor() {
+  $('nameInput').value = me.name || '';
+  $('profilePhotoPreview').src = me.photo_url || '/logo.svg';
+  const editor = $('handlesEditor');
+  editor.innerHTML = '';
+  (me.handles?.length ? me.handles : [{ platform: 'instagram', value: '' }])
+    .forEach(h => editor.appendChild(handleRow(h.platform, h.value)));
+}
+$('addInstaBtn').onclick = () => $('handlesEditor').appendChild(handleRow('instagram'));
+$('addSnapBtn').onclick = () => $('handlesEditor').appendChild(handleRow('snapchat'));
+
+let pendingPhoto = undefined; // data URL after resize
+$('photoInput').onchange = () => {
+  const file = $('photoInput').files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const scale = Math.max(size / img.width, size / img.height);
+    const w = img.width * scale, h = img.height * scale;
+    canvas.getContext('2d').drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+    pendingPhoto = canvas.toDataURL('image/jpeg', 0.82);
+    $('profilePhotoPreview').src = pendingPhoto;
+    URL.revokeObjectURL(img.src);
+  };
+  img.onerror = () => showProfileError(t().photoTooLarge);
+  img.src = URL.createObjectURL(file);
+};
+
+function showProfileError(msg) {
+  $('profileError').hidden = false;
+  $('profileError').textContent = msg;
+  $('profileSaved').hidden = true;
+}
+
+$('saveProfileBtn').onclick = async () => {
+  const handles = [...$('handlesEditor').querySelectorAll('.handle-row')].map(row => ({
+    platform: row.dataset.platform,
+    value: row.querySelector('input').value,
+  }));
+  try {
+    const { user } = await api('/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: $('nameInput').value,
+        handles,
+        ...(pendingPhoto !== undefined ? { photo_url: pendingPhoto } : {}),
+      }),
+    });
+    me = user;
+    pendingPhoto = undefined;
+    $('profileError').hidden = true;
+    $('profileSaved').hidden = false;
+    $('profileSaved').textContent = t().saved;
+    renderHeader();
+    renderProfileEditor();
+  } catch (err) {
+    const e = err.data?.error;
+    showProfileError(
+      e === 'at-inside' ? t().errAtInside(err.data.value) :
+      e === 'empty' ? t().errEmpty :
+      e === 'photo-too-large' ? t().photoTooLarge :
+      t().errInvalid(err.data?.value || ''));
+  }
+};
+
+$('logoutBtn').onclick = async () => {
+  if (visible) await api('/api/visible/hide', { method: 'POST', body: '{}' }).catch(() => {});
+  await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {});
+  location.reload();
+};
+
+boot();

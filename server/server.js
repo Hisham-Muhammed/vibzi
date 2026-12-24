@@ -1,0 +1,324 @@
+// Vibzi standalone server — zero npm dependencies (Node 18+ built-ins only).
+// Auth: Google Identity Services ID token, verified server-side against
+// Google's tokeninfo endpoint. Session = HMAC-signed cookie.
+// Storage: Supabase (Postgres via REST, service-role key, server-only)
+// when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; otherwise an
+// in-memory store for local development only (data lost on restart).
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-only-change-me';
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const USE_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const VISIBLE_MS = 5 * 60 * 1000; // auto-hide after 5 minutes
+const MAX_SPEED_KMH = 300; // fake-location / teleport sanity cap
+
+if (!GOOGLE_CLIENT_ID) console.warn('[vibzi] GOOGLE_CLIENT_ID not set — Google login disabled until configured (see README).');
+if (!USE_SUPABASE) console.warn('[vibzi] Supabase not configured — using in-memory store (local dev only, data lost on restart).');
+if (SESSION_SECRET === 'dev-only-change-me') console.warn('[vibzi] SESSION_SECRET not set — set a long random value in production.');
+
+// ---------- storage layer ----------
+const mem = { users: new Map() }; // google_sub -> user record
+
+async function sb(pathname, options = {}) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
+    ...options,
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) throw new Error(`Supabase ${res.status}: ${await res.text()}`);
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+const store = {
+  async getUser(sub) {
+    if (!USE_SUPABASE) return mem.users.get(sub) || null;
+    const rows = await sb(`vibzi_users?google_sub=eq.${encodeURIComponent(sub)}&select=*`);
+    return rows[0] ? rowToUser(rows[0]) : null;
+  },
+  async upsertUser(user) {
+    if (!USE_SUPABASE) { mem.users.set(user.google_sub, user); return user; }
+    const rows = await sb('vibzi_users?on_conflict=google_sub', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify(userToRow(user)),
+    });
+    return rowToUser(rows[0]);
+  },
+  async allVisible() {
+    const now = new Date().toISOString();
+    if (!USE_SUPABASE) {
+      return [...mem.users.values()].filter(u => u.visible_until && u.visible_until > Date.now());
+    }
+    const rows = await sb(`vibzi_users?visible_until=gt.${encodeURIComponent(now)}&select=*`);
+    return rows.map(rowToUser);
+  },
+};
+
+function userToRow(u) {
+  return {
+    google_sub: u.google_sub, email: u.email, name: u.name,
+    photo_url: u.photo_url || null, handles: u.handles || [],
+    lat: u.lat ?? null, lng: u.lng ?? null,
+    visible_until: u.visible_until ? new Date(u.visible_until).toISOString() : null,
+    last_fix_at: u.last_fix_at ? new Date(u.last_fix_at).toISOString() : null,
+    updated_at: new Date().toISOString(),
+  };
+}
+function rowToUser(r) {
+  return {
+    google_sub: r.google_sub, email: r.email, name: r.name,
+    photo_url: r.photo_url, handles: r.handles || [],
+    lat: r.lat, lng: r.lng,
+    visible_until: r.visible_until ? Date.parse(r.visible_until) : null,
+    last_fix_at: r.last_fix_at ? Date.parse(r.last_fix_at) : null,
+  };
+}
+
+// ---------- helpers ----------
+function haversineM(aLat, aLng, bLat, bLng) {
+  const R = 6371000, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(bLat - aLat), dLng = toRad(bLng - aLng);
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// Approximate buckets only — exact distance/location never leaves the server.
+function distanceBucket(m) {
+  if (m < 100) return 'under 100 m';
+  if (m < 250) return 'about 100–250 m';
+  if (m < 500) return 'about 250–500 m';
+  return 'about 500 m – 1 km';
+}
+// Rough bearing sector for radar placement (8 sectors, no exact position).
+function bearingSector(aLat, aLng, bLat, bLng) {
+  const toRad = d => d * Math.PI / 180;
+  const y = Math.sin(toRad(bLng - aLng)) * Math.cos(toRad(bLat));
+  const x = Math.cos(toRad(aLat)) * Math.sin(toRad(bLat)) -
+    Math.sin(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.cos(toRad(bLng - aLng));
+  const deg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  return Math.round(deg / 45) % 8; // 0=N,1=NE,... (radar is schematic)
+}
+
+const HANDLE_RE = /^[A-Za-z0-9._]{1,30}$/;
+function cleanHandle(raw, platform) {
+  if (typeof raw !== 'string') return { error: 'empty' };
+  let v = raw.trim();
+  if (!v) return { error: 'empty' };
+  // Accept a pasted profile link.
+  const linkMatch = v.match(/(?:instagram\.com|snapchat\.com\/add)\/([A-Za-z0-9._]+)/i);
+  if (linkMatch) v = linkMatch[1];
+  if (v.startsWith('@')) v = v.slice(1);
+  if (v.includes('@')) return { error: 'at-inside', suggestion: v.split('@')[0] };
+  if (!HANDLE_RE.test(v)) return { error: 'invalid-chars' };
+  if (platform === 'snapchat' && !/^[A-Za-z0-9._-]{3,15}$/.test(v)) return { error: 'invalid-chars' };
+  return { value: v };
+}
+
+// ---------- session cookie ----------
+function signSession(sub) {
+  const payload = Buffer.from(JSON.stringify({ sub, exp: Date.now() + 30 * 24 * 3600 * 1000 })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+function readSession(req) {
+  const cookie = (req.headers.cookie || '').split(';').map(s => s.trim())
+    .find(s => s.startsWith('vibzi_session='));
+  if (!cookie) return null;
+  const [payload, sig] = cookie.slice('vibzi_session='.length).split('.');
+  if (!payload || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const sigBuf = Buffer.from(sig), expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    return data.exp > Date.now() ? data.sub : null;
+  } catch { return null; }
+}
+
+// ---------- http plumbing ----------
+function sendJson(res, status, obj, extraHeaders = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
+  res.end(JSON.stringify(obj));
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => { size += c.length; if (size > 2_000_000) reject(new Error('body too large')); chunks.push(c); });
+    req.on('end', () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}); }
+      catch { reject(new Error('invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+function serveStatic(req, res, pathname) {
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const file = path.join(PUBLIC_DIR, rel);
+  if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404); return res.end('Not found');
+  }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+}
+
+function publicProfile(u) {
+  return { name: u.name, photo_url: u.photo_url || null, handles: u.handles || [] };
+}
+
+async function requireUser(req, res) {
+  const sub = readSession(req);
+  if (!sub) { sendJson(res, 401, { error: 'not-logged-in' }); return null; }
+  const user = await store.getUser(sub);
+  if (!user) { sendJson(res, 401, { error: 'not-logged-in' }); return null; }
+  return user;
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+  try {
+    if (p === '/api/config') {
+      return sendJson(res, 200, { googleClientId: GOOGLE_CLIENT_ID });
+    }
+    if (p === '/api/auth/google' && req.method === 'POST') {
+      if (!GOOGLE_CLIENT_ID) return sendJson(res, 503, { error: 'google-not-configured' });
+      const { credential } = await readBody(req);
+      if (!credential) return sendJson(res, 400, { error: 'missing-credential' });
+      // Verify the ID token with Google (checks signature + expiry).
+      const infoRes = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ id_token: credential }),
+      });
+      if (!infoRes.ok) return sendJson(res, 401, { error: 'invalid-token' });
+      const info = await infoRes.json();
+      if (info.aud !== GOOGLE_CLIENT_ID) return sendJson(res, 401, { error: 'wrong-audience' });
+      if (!['accounts.google.com', 'https://accounts.google.com'].includes(info.iss)) {
+        return sendJson(res, 401, { error: 'wrong-issuer' });
+      }
+      let user = await store.getUser(info.sub);
+      if (!user) {
+        user = await store.upsertUser({
+          google_sub: info.sub, email: info.email, name: info.name || 'Vibzi user',
+          photo_url: info.picture || null, handles: [], lat: null, lng: null,
+          visible_until: null, last_fix_at: null,
+        });
+      }
+      const cookie = `vibzi_session=${signSession(info.sub)}; HttpOnly; Path=/; Max-Age=${30 * 24 * 3600}; SameSite=Lax${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
+      return sendJson(res, 200, { user: publicProfile(user) }, { 'Set-Cookie': cookie });
+    }
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      return sendJson(res, 200, { ok: true },
+        { 'Set-Cookie': 'vibzi_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax' });
+    }
+    if (p === '/api/me') {
+      const user = await requireUser(req, res); if (!user) return;
+      return sendJson(res, 200, {
+        user: publicProfile(user),
+        visible: Boolean(user.visible_until && user.visible_until > Date.now()),
+        visibleUntil: user.visible_until,
+      });
+    }
+    if (p === '/api/profile' && req.method === 'PUT') {
+      const user = await requireUser(req, res); if (!user) return;
+      const body = await readBody(req);
+      if (typeof body.name === 'string' && body.name.trim()) user.name = body.name.trim().slice(0, 60);
+      if (body.photo_url !== undefined) {
+        // Accept a small resized data URL (client resizes to <=256px JPEG).
+        if (body.photo_url === null || (typeof body.photo_url === 'string' &&
+            body.photo_url.startsWith('data:image/') && body.photo_url.length < 400_000)) {
+          user.photo_url = body.photo_url;
+        } else return sendJson(res, 400, { error: 'photo-too-large' });
+      }
+      if (Array.isArray(body.handles)) {
+        const cleaned = [];
+        for (const h of body.handles.slice(0, 6)) {
+          if (!['instagram', 'snapchat'].includes(h.platform)) {
+            return sendJson(res, 400, { error: 'bad-platform' });
+          }
+          const r = cleanHandle(h.value, h.platform);
+          if (r.error) return sendJson(res, 400, { error: r.error, suggestion: r.suggestion || null, value: h.value });
+          cleaned.push({ platform: h.platform, value: r.value });
+        }
+        user.handles = cleaned;
+      }
+      await store.upsertUser(user);
+      return sendJson(res, 200, { user: publicProfile(user) });
+    }
+    if (p === '/api/visible' && req.method === 'POST') {
+      const user = await requireUser(req, res); if (!user) return;
+      const { lat, lng, accuracy } = await readBody(req);
+      if (typeof lat !== 'number' || typeof lng !== 'number' ||
+          Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        return sendJson(res, 400, { error: 'bad-location' });
+      }
+      if (typeof accuracy === 'number' && accuracy > 2000) {
+        return sendJson(res, 400, { error: 'location-too-imprecise' });
+      }
+      // Fake-location / teleport sanity: impossible speed since last fix.
+      if (user.lat != null && user.last_fix_at) {
+        const distKm = haversineM(user.lat, user.lng, lat, lng) / 1000;
+        const hours = (Date.now() - user.last_fix_at) / 3600000;
+        if (hours > 0 && distKm / hours > MAX_SPEED_KMH && distKm > 2) {
+          return sendJson(res, 400, { error: 'location-jump' });
+        }
+      }
+      user.lat = lat; user.lng = lng;
+      user.last_fix_at = Date.now();
+      user.visible_until = Date.now() + VISIBLE_MS;
+      await store.upsertUser(user);
+      return sendJson(res, 200, { visible: true, visibleUntil: user.visible_until });
+    }
+    if (p === '/api/visible/hide' && req.method === 'POST') {
+      const user = await requireUser(req, res); if (!user) return;
+      user.visible_until = null;
+      await store.upsertUser(user);
+      return sendJson(res, 200, { visible: false });
+    }
+    if (p === '/api/nearby') {
+      const user = await requireUser(req, res); if (!user) return;
+      const radius = [250, 500, 1000].includes(Number(url.searchParams.get('radius')))
+        ? Number(url.searchParams.get('radius')) : 500;
+      // Mutual visibility: you only see people while you are visible too.
+      if (!user.visible_until || user.visible_until <= Date.now() || user.lat == null) {
+        return sendJson(res, 200, { visible: false, people: [] });
+      }
+      const others = (await store.allVisible())
+        .filter(o => o.google_sub !== user.google_sub && o.lat != null)
+        .map(o => {
+          const dist = haversineM(user.lat, user.lng, o.lat, o.lng);
+          return { o, dist };
+        })
+        .filter(({ dist }) => dist <= radius)
+        .sort((a, b) => a.dist - b.dist)
+        .map(({ o, dist }) => ({
+          name: o.name, photo_url: o.photo_url || null, handles: o.handles || [],
+          distance: distanceBucket(dist), // bucket only, never exact
+          ring: dist < radius / 3 ? 1 : dist < (2 * radius) / 3 ? 2 : 3,
+          sector: bearingSector(user.lat, user.lng, o.lat, o.lng),
+        }));
+      return sendJson(res, 200, { visible: true, radius, people: others });
+    }
+    if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'not-found' });
+    return serveStatic(req, res, p);
+  } catch (err) {
+    console.error('[vibzi]', err.message);
+    return sendJson(res, 500, { error: 'server-error' });
+  }
+});
+
+server.listen(PORT, () => console.log(`[vibzi] listening on http://localhost:${PORT} (supabase: ${USE_SUPABASE ? 'on' : 'off — in-memory'})`));

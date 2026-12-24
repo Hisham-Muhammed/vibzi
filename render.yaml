@@ -1,0 +1,21 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# In Render: New -> Blueprint -> connect the GitHub repo containing this folder.
+# Then fill the environment variables marked sync: false in the dashboard.
+services:
+  - type: web
+    name: vibzi
+    runtime: node
+    plan: free
+    buildCommand: echo "No build step (zero dependencies)"
+    startCommand: node server/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

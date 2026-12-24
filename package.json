@@ -1,0 +1,1 @@
+{"description":"Vibzi — see the Instagram/Snapchat IDs of people near you","engines":{"node":">=18"},"name":"vibzi","private":true,"scripts":{"start":"node server/server.js"},"version":"1.0.0"}

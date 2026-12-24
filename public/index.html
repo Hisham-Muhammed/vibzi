@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vibzi — people near you</title>
+<link rel="icon" href="/logo.svg">
+<link rel="stylesheet" href="/styles.css">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+
+<!-- ===== Login page (shown first, signed-out users see only this) ===== -->
+<section id="loginPage" class="login-page">
+  <div class="lang-toggle" id="langToggleLogin"></div>
+  <div class="login-card">
+    <img src="/logo.svg" alt="Vibzi logo" class="logo-img">
+    <h1 class="wordmark">Vibzi</h1>
+    <p class="tagline" data-i18n="tagline"></p>
+    <div id="heroArtLogin" class="hero-art"></div>
+    <h2 class="serif" data-i18n="loginTitle"></h2>
+    <div id="googleBtn"></div>
+    <p id="loginError" class="error" hidden></p>
+    <p class="privacy-note" data-i18n="privacyNote"></p>
+  </div>
+</section>
+
+<!-- ===== Main app (after login) ===== -->
+<div id="appPage" hidden>
+  <header class="app-header">
+    <div id="wallpaper" class="wallpaper"></div>
+    <div class="header-row">
+      <img src="/logo.svg" alt="" class="logo-small">
+      <div class="greeting">
+        <div id="greetingText" class="serif"></div>
+        <div class="greeting-sub" data-i18n="greetingSub"></div>
+      </div>
+      <div class="lang-toggle" id="langToggleApp"></div>
+      <img id="headerPhoto" class="avatar" alt="">
+    </div>
+  </header>
+
+  <main>
+    <!-- Radar section -->
+    <section id="section-radar" class="app-section">
+      <div class="radar-wrap">
+        <div id="radar" class="radar">
+          <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
+          <img id="radarCentre" class="radar-centre" alt="">
+          <div id="radarDots"></div>
+        </div>
+      </div>
+      <div class="radius-row" id="radiusRow">
+        <button data-radius="250">250 m</button>
+        <button data-radius="500" class="active">500 m</button>
+        <button data-radius="1000">1 km</button>
+      </div>
+      <p id="radarStatus" class="status"></p>
+      <button id="goVisibleBtn" class="primary-btn"></button>
+      <button id="hideBtn" class="ghost-btn" hidden></button>
+    </section>
+
+    <!-- Nearby section -->
+    <section id="section-nearby" class="app-section" hidden>
+      <h2 class="serif section-title" data-i18n="nearbyTitle"></h2>
+      <div id="nearbyList"></div>
+    </section>
+
+    <!-- My IDs section -->
+    <section id="section-myids" class="app-section" hidden>
+      <h2 class="serif section-title" data-i18n="myIdsTitle"></h2>
+      <div class="profile-edit">
+        <img id="profilePhotoPreview" class="avatar large" alt="">
+        <label class="ghost-btn file-label">
+          <span data-i18n="changePhoto"></span>
+          <input type="file" id="photoInput" accept="image/*" hidden>
+        </label>
+        <label class="field"><span data-i18n="yourName"></span>
+          <input type="text" id="nameInput" maxlength="60">
+        </label>
+      </div>
+      <div id="handlesEditor"></div>
+      <button id="addInstaBtn" class="ghost-btn"></button>
+      <button id="addSnapBtn" class="ghost-btn"></button>
+      <p id="profileError" class="error" hidden></p>
+      <p id="profileSaved" class="saved" hidden></p>
+      <button id="saveProfileBtn" class="primary-btn"></button>
+      <button id="logoutBtn" class="ghost-btn danger"></button>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button data-section="radar" class="active"><span class="nav-icon">◎</span><span data-i18n="navRadar"></span></button>
+    <button data-section="nearby"><span class="nav-icon">☰</span><span data-i18n="navNearby"></span></button>
+    <button data-section="myids"><span class="nav-icon">◉</span><span data-i18n="navMyIds"></span></button>
+  </nav>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
