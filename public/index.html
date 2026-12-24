@@ -94,6 +94,17 @@
     <button data-section="nearby"><span class="nav-icon">☰</span><span data-i18n="navNearby"></span></button>
     <button data-section="myids"><span class="nav-icon">◉</span><span data-i18n="navMyIds"></span></button>
   </nav>
+
+  <!-- Person sheet: tap a radar DP or nearby card -->
+  <div id="personSheet" class="sheet-backdrop" hidden>
+    <div class="sheet">
+      <button id="sheetClose" class="sheet-close" aria-label="Close">×</button>
+      <img id="sheetPhoto" class="avatar large" alt="">
+      <div id="sheetName" class="person-name"></div>
+      <div id="sheetDist" class="person-dist"></div>
+      <div id="sheetHandles"></div>
+    </div>
+  </div>
 </div>
 
 <script src="/app.js"></script>

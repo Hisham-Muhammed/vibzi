@@ -308,18 +308,20 @@ async function refreshNearby() {
   } catch { /* transient; next poll retries */ }
 }
 
+let lastPeople = [];
 function renderPeople(people) {
+  lastPeople = people;
   // Radar dots: schematic ring + 8-sector bearing, photo on the dot.
   $('radarDots').innerHTML = people.map(p => {
     const angle = (p.sector * 45 - 90) * Math.PI / 180;
     const r = [0, 20, 34, 46][p.ring]; // % from centre
     const x = 50 + r * Math.cos(angle), y = 50 + r * Math.sin(angle);
-    return `<img class="radar-dot" src="${p.photo_url || '/logo.svg'}" alt=""
+    return `<img class="radar-dot" data-person="${people.indexOf(p)}" src="${p.photo_url || '/logo.svg'}" alt=""
       title="${escapeHtml(p.name)} · ${p.distance}" style="left:${x}%;top:${y}%">`;
   }).join('');
   // Nearby cards.
   $('nearbyList').innerHTML = people.length ? people.map(p => `
-    <div class="person-card">
+    <div class="person-card" data-person="${people.indexOf(p)}">
       <img class="person-photo" src="${p.photo_url || '/logo.svg'}" alt="">
       <div>
         <div class="person-name">${escapeHtml(p.name)}</div>
@@ -337,7 +339,28 @@ function handleChip(h) {
   return `<a class="handle-chip" href="${url}" target="_blank" rel="noopener">${label}</a>
           <button class="handle-chip" data-copy="${h.value}">${t().copy}</button>`;
 }
+function openPersonSheet(p) {
+  $('sheetPhoto').src = p.photo_url || '/logo.svg';
+  $('sheetName').textContent = p.name;
+  $('sheetDist').textContent = p.distance;
+  $('sheetHandles').innerHTML = (p.handles || []).map(h => {
+    const url = h.platform === 'instagram'
+      ? `https://instagram.com/${h.value}` : `https://www.snapchat.com/add/${h.value}`;
+    const label = h.platform === 'instagram' ? 'Open Instagram' : 'Open Snapchat';
+    return `<a class="open-btn ${h.platform}" href="${url}" target="_blank" rel="noopener">${label} · @${escapeHtml(h.value)}</a>
+            <button class="handle-chip" data-copy="${escapeHtml(h.value)}">${t().copy} @${escapeHtml(h.value)}</button>`;
+  }).join('') || '<div class="empty-note">No IDs shared</div>';
+  $('personSheet').hidden = false;
+}
+$('sheetClose').onclick = () => { $('personSheet').hidden = true; };
+$('personSheet').addEventListener('click', e => {
+  if (e.target === $('personSheet')) $('personSheet').hidden = true;
+});
 document.addEventListener('click', e => {
+  const card = e.target.closest('[data-person]');
+  if (card && lastPeople[Number(card.dataset.person)]) {
+    openPersonSheet(lastPeople[Number(card.dataset.person)]);
+  }
   const btn = e.target.closest('[data-copy]');
   if (!btn) return;
   navigator.clipboard?.writeText(btn.dataset.copy);
