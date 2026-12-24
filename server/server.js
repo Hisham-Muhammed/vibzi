@@ -53,12 +53,24 @@ const store = {
   },
   async upsertUser(user) {
     if (!USE_SUPABASE) { mem.users.set(user.google_sub, user); return user; }
-    const rows = await sb('vibzi_users?on_conflict=google_sub', {
+    const row = userToRow(user);
+    const post = body => sb('vibzi_users?on_conflict=google_sub', {
       method: 'POST',
       headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-      body: JSON.stringify(userToRow(user)),
+      body: JSON.stringify(body),
     });
-    return rowToUser(rows[0]);
+    try {
+      return rowToUser((await post(row))[0]);
+    } catch (err) {
+      // Live DB may not have the optional gender column yet (user hasn't
+      // run the ALTER TABLE). Retry without it so login/profile/visibility
+      // keep working; gender simply won't persist until the SQL is run.
+      if ('gender' in row && isGenderColumnError(err)) {
+        const { gender, ...rest } = row;
+        return rowToUser((await post(rest))[0]);
+      }
+      throw err;
+    }
   },
   async allVisible() {
     const now = new Date().toISOString();
@@ -185,9 +197,15 @@ function recordSend(sub) {
 const chatNotSetUp = err => /vibzi_(messages|blocks)/.test(err.message) &&
   /(404|PGRST205|does not exist|Could not find)/.test(err.message);
 
+// PostgREST/Postgres errors when the optional gender column doesn't exist yet.
+const isGenderColumnError = err => /gender/.test(err.message) &&
+  /(PGRST204|42703|does not exist|Could not find)/.test(err.message);
+
 function userToRow(u) {
   return {
     google_sub: u.google_sub, email: u.email, name: u.name,
+    // Only send gender when known/set; undefined = column may not exist yet.
+    ...(u.gender !== undefined ? { gender: u.gender } : {}),
     photo_url: u.photo_url || null, handles: u.handles || [],
     lat: u.lat ?? null, lng: u.lng ?? null,
     visible_until: u.visible_until ? new Date(u.visible_until).toISOString() : null,
@@ -198,6 +216,7 @@ function userToRow(u) {
 function rowToUser(r) {
   return {
     google_sub: r.google_sub, email: r.email, name: r.name,
+    gender: 'gender' in r ? r.gender : undefined, // undefined pre-migration
     photo_url: r.photo_url, handles: r.handles || [],
     lat: r.lat, lng: r.lng,
     visible_until: r.visible_until ? Date.parse(r.visible_until) : null,
@@ -299,7 +318,8 @@ function serveStatic(req, res, pathname) {
 }
 
 function publicProfile(u) {
-  return { name: u.name, photo_url: u.photo_url || null, handles: u.handles || [] };
+  return { name: u.name, gender: u.gender ?? null,
+           photo_url: u.photo_url || null, handles: u.handles || [] };
 }
 
 async function requireUser(req, res) {
@@ -337,7 +357,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) {
         user = await store.upsertUser({
           google_sub: info.sub, email: info.email, name: info.name || 'Vibzi user',
-          photo_url: info.picture || null, handles: [], lat: null, lng: null,
+          photo_url: info.picture || null, handles: [], gender: null, lat: null, lng: null,
           visible_until: null, last_fix_at: null,
         });
       }
@@ -379,8 +399,14 @@ const server = http.createServer(async (req, res) => {
         }
         user.handles = cleaned;
       }
-      await store.upsertUser(user);
-      return sendJson(res, 200, { user: publicProfile(user) });
+      if (body.gender !== undefined) {
+        // Optional, self-declared only; null/'' = prefer not to say.
+        if (body.gender === null || body.gender === '') user.gender = null;
+        else if (['female', 'male'].includes(body.gender)) user.gender = body.gender;
+        else return sendJson(res, 400, { error: 'bad-gender' });
+      }
+      const saved = await store.upsertUser(user);
+      return sendJson(res, 200, { user: publicProfile(saved) });
     }
     if (p === '/api/visible' && req.method === 'POST') {
       const user = await requireUser(req, res); if (!user) return;
@@ -431,6 +457,7 @@ const server = http.createServer(async (req, res) => {
         .map(({ o, dist }) => ({
           chat: chatToken(o.google_sub),
           name: o.name, photo_url: o.photo_url || null, handles: o.handles || [],
+          ...(o.gender ? { gender: o.gender } : {}), // only if they set it
           distance: distanceBucket(dist), // bucket only, never exact
           ring: dist < radius / 3 ? 1 : dist < (2 * radius) / 3 ? 2 : 3,
           sector: bearingSector(user.lat, user.lng, o.lat, o.lng),

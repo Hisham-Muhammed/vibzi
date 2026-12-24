@@ -32,6 +32,10 @@ const STRINGS = {
     errEmpty: 'One ID box is empty — fill it or remove it.',
     photoTooLarge: 'That photo could not be read. Try a different photo.',
     copy: 'Copy', copied: 'Copied ✓',
+    genderLabel: 'Gender (optional)', genderFemale: 'Female', genderMale: 'Male',
+    genderUnset: 'Prefer not to say',
+    filterAll: 'All', filterFemale: 'Female', filterMale: 'Male',
+    nobodyFilter: 'Nobody matching this filter near you right now.',
     navChats: 'Chats', chatsTitle: 'Chats', chat: '💬 Chat', send: 'Send',
     block: 'Block', unblock: 'Unblock', blockedTitle: 'Blocked', blockedNote: 'Blocked. You cannot message each other.',
     noChats: 'No chats yet. Tap a person on the radar and say hi!',
@@ -71,6 +75,10 @@ const STRINGS = {
     errEmpty: 'Oru ID box empty aanu — fill cheyyu allenkil remove cheyyu.',
     photoTooLarge: 'Aa photo read cheyyan pattiyilla. Vere photo try cheyyu.',
     copy: 'Copy', copied: 'Copy aayi ✓',
+    genderLabel: 'Gender (optional aanu)', genderFemale: 'Female', genderMale: 'Male',
+    genderUnset: 'Parayan thalparyam illa',
+    filterAll: 'Ellavarum', filterFemale: 'Female', filterMale: 'Male',
+    nobodyFilter: 'Ee filter-il aduthu aarum illa ippo.',
     navChats: 'Chats', chatsTitle: 'Chats', chat: '💬 Chat', send: 'Ayakk',
     block: 'Block', unblock: 'Unblock', blockedTitle: 'Blocked', blockedNote: 'Block cheythu. Ini message ayakkan pattilla.',
     noChats: 'Chats onnum illa. Radar-il oru aale tap cheythu hi parayu!',
@@ -87,6 +95,7 @@ let lang = localStorage.getItem('vibzi-lang') || 'en';
 let me = null;            // {name, photo_url, handles}
 let visible = false;
 let radius = 500;
+let genderFilter = 'all'; // 'all' | 'female' | 'male' (client-side filter)
 let heartbeatTimer = null;
 let pollTimer = null;
 let chatPollTimer = null;
@@ -446,6 +455,15 @@ $('radiusRow').querySelectorAll('button').forEach(b => {
   };
 });
 
+document.querySelectorAll('[data-gender-filter]').forEach(b => {
+  b.onclick = () => {
+    genderFilter = b.dataset.genderFilter;
+    document.querySelectorAll('[data-gender-filter]').forEach(x =>
+      x.classList.toggle('active', x.dataset.genderFilter === genderFilter));
+    renderPeople(lastPeopleAll);
+  };
+});
+
 async function refreshNearby() {
   if (!visible) { renderPeople([]); return; }
   try {
@@ -455,8 +473,13 @@ async function refreshNearby() {
   } catch { /* transient; next poll retries */ }
 }
 
-let lastPeople = [];
+let lastPeople = [];    // currently shown (after gender filter)
+let lastPeopleAll = []; // full nearby response, for re-filtering
 function renderPeople(people) {
+  lastPeopleAll = people;
+  // People who didn't set gender show only under All.
+  people = genderFilter === 'all' ? people
+    : people.filter(p => p.gender === genderFilter);
   lastPeople = people;
   // Radar dots: schematic ring + 8-sector bearing, photo on the dot.
   $('radarDots').innerHTML = people.map(p => {
@@ -476,7 +499,9 @@ function renderPeople(people) {
         ${p.handles.map(h => handleChip(h)).join('')}
       </div>
     </div>`).join('')
-    : `<div class="empty-note">${visible ? t().nobodyNear + '<br>' + t().nobodyHint : t().radarOff}</div>`;
+    : `<div class="empty-note">${!visible ? t().radarOff
+        : lastPeopleAll.length ? t().nobodyFilter
+        : t().nobodyNear + '<br>' + t().nobodyHint}</div>`;
 }
 
 function handleChip(h) {
@@ -537,6 +562,7 @@ function handleRow(platform, value = '') {
 }
 function renderProfileEditor() {
   $('nameInput').value = me.name || '';
+  $('genderSelect').value = me.gender || '';
   $('profilePhotoPreview').src = me.photo_url || '/logo.svg';
   const editor = $('handlesEditor');
   editor.innerHTML = '';
@@ -583,6 +609,7 @@ $('saveProfileBtn').onclick = async () => {
       method: 'PUT',
       body: JSON.stringify({
         name: $('nameInput').value,
+        gender: $('genderSelect').value || null,
         handles,
         ...(pendingPhoto !== undefined ? { photo_url: pendingPhoto } : {}),
       }),

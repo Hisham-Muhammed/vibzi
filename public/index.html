@@ -64,6 +64,11 @@
         <button data-radius="5000">5 km</button>
         <button data-radius="10000">10 km</button>
       </div>
+      <div class="gender-filter-row">
+        <button data-gender-filter="all" class="active" data-i18n="filterAll"></button>
+        <button data-gender-filter="female" data-i18n="filterFemale"></button>
+        <button data-gender-filter="male" data-i18n="filterMale"></button>
+      </div>
       <p id="radarStatus" class="status"></p>
       <button id="goVisibleBtn" class="primary-btn"></button>
       <button id="hideBtn" class="ghost-btn" hidden></button>
@@ -72,6 +77,11 @@
     <!-- Nearby section -->
     <section id="section-nearby" class="app-section" hidden>
       <h2 class="serif section-title" data-i18n="nearbyTitle"></h2>
+      <div class="gender-filter-row">
+        <button data-gender-filter="all" class="active" data-i18n="filterAll"></button>
+        <button data-gender-filter="female" data-i18n="filterFemale"></button>
+        <button data-gender-filter="male" data-i18n="filterMale"></button>
+      </div>
       <div id="nearbyList"></div>
     </section>
 
@@ -110,6 +120,13 @@
         </label>
         <label class="field"><span data-i18n="yourName"></span>
           <input type="text" id="nameInput" maxlength="60">
+        </label>
+        <label class="field"><span data-i18n="genderLabel"></span>
+          <select id="genderSelect">
+            <option value="" data-i18n="genderUnset"></option>
+            <option value="female" data-i18n="genderFemale"></option>
+            <option value="male" data-i18n="genderMale"></option>
+          </select>
         </label>
       </div>
       <div id="handlesEditor"></div>
