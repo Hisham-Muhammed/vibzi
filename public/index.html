@@ -145,9 +145,16 @@
         <label class="field"><span data-i18n="statusLabel"></span>
           <input type="text" id="statusInput" maxlength="60">
         </label>
-        <label class="field"><span data-i18n="campusLabel"></span>
-          <input type="text" id="campusInput" maxlength="60">
-        </label>
+        <div class="field"><span data-i18n="campusLabel"></span>
+          <div class="college-search">
+            <input type="text" id="campusInput" maxlength="80" autocomplete="off"
+              placeholder="Search your college…">
+            <div id="collegeSuggestions" class="college-suggestions" hidden></div>
+          </div>
+          <p class="college-mail">College not listed?
+            <a id="collegeMailLink" href="mailto:hisham7muhammed@gmail.com?subject=Vibzi%3A%20Add%20my%20college">Email us to add it</a>
+          </p>
+        </div>
         <div id="ownStreak" class="own-streak" hidden></div>
         <div class="field voice-field"><span data-i18n="voiceLabel"></span>
           <div class="voice-row">
@@ -210,6 +217,7 @@
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<script src="/colleges.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

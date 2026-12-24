@@ -498,7 +498,7 @@ const server = http.createServer(async (req, res) => {
         if (body[field] !== undefined) {
           if (body[field] === null || body[field] === '') user[field] = null;
           else if (typeof body[field] === 'string') {
-            user[field] = body[field].trim().slice(0, 60) || null;
+            user[field] = body[field].trim().slice(0, field === 'campus' ? 80 : 60) || null;
           } else return sendJson(res, 400, { error: `bad-${field}` });
         }
       }

@@ -297,3 +297,15 @@ html[data-theme="dark"] .nearby-count { background: #1d6a3c; color: #f7efdd; }
 .voice-play-chip { cursor: pointer; }
 .own-streak { color: var(--orange); font-size: 16px; font-style: italic; }
 .streak-badge { color: var(--orange); font-size: 15px; font-style: normal; white-space: nowrap; }
+
+/* College search */
+.college-search { position: relative; }
+.college-search input { width: 100%; box-sizing: border-box; }
+.college-suggestions { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 40;
+  background: var(--paper); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(20,83,45,.22); overflow: hidden; max-height: 320px; overflow-y: auto; }
+.college-option { display: block; width: 100%; text-align: left; padding: 12px 14px; border: none;
+  background: none; font-family: inherit; font-size: 15px; color: var(--ink); cursor: pointer; }
+.college-option:hover, .college-option:active { background: var(--surface-muted, rgba(20,83,45,.08)); }
+.college-mail { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.college-mail a { color: var(--accent, #c2410c); font-weight: 600; }

@@ -48,7 +48,7 @@ const STRINGS = {
     wave: '👋 Wave', waveSent: 'Wave sent 👋',
     waveCooldown: 'You already waved at them recently. Try again in an hour.',
     statusLabel: 'Status mood (optional)', statusPlaceholder: 'e.g. Chai kudikkaan aarelum? ☕',
-    campusLabel: 'Campus / college (optional)', campusPlaceholder: 'e.g. St. Aloysius College',
+    campusLabel: 'Campus / college (optional)', campusPlaceholder: 'Search your college…',
     campusOnly: '🎓 My campus only',
     campusNeed: 'Add your campus in My IDs first.',
     invite: '📲 Invite friends',
@@ -129,7 +129,7 @@ const STRINGS = {
     wave: '👋 Wave ayakk', waveSent: 'Wave ayachu 👋',
     waveCooldown: 'Avarodu ippol wave ayachittundu. Oru hour kazhinju try cheyyu.',
     statusLabel: 'Status mood (optional aanu)', statusPlaceholder: 'eg: Chai kudikkaan aarelum? ☕',
-    campusLabel: 'Campus / college (optional aanu)', campusPlaceholder: 'eg: St. Aloysius College',
+    campusLabel: 'Campus / college (optional aanu)', campusPlaceholder: 'Ninte college search cheyyu…',
     campusOnly: '🎓 Ente campus mathram',
     campusNeed: 'Aadyam My IDs-il ninte campus add cheyyu.',
     invite: '📲 Friends-ine invite cheyyu',
@@ -1113,3 +1113,33 @@ async function refreshBlocked() {
     });
   } catch { /* chat may not be set up yet */ }
 }
+
+
+/* ---------- college search / autocomplete ---------- */
+(function collegeSearch() {
+  const input = $('campusInput'), box = $('collegeSuggestions'), mail = $('collegeMailLink');
+  if (!input || !box) return;
+  const list = window.VIBZI_COLLEGES || [];
+  function updateMail() {
+    const typed = input.value.trim();
+    const body = typed ? `Please add my college to Vibzi:\n\n${typed}` : 'Please add my college to Vibzi:';
+    mail.href = 'mailto:hisham7muhammed@gmail.com?subject=' +
+      encodeURIComponent('Vibzi: Add my college') + '&body=' + encodeURIComponent(body);
+  }
+  function hide() { box.hidden = true; box.innerHTML = ''; }
+  input.addEventListener('input', () => {
+    updateMail();
+    const q = input.value.trim().toLowerCase();
+    if (q.length < 2) return hide();
+    const matches = list.filter(c => c.toLowerCase().includes(q)).slice(0, 8);
+    if (!matches.length) return hide();
+    box.innerHTML = matches.map(c =>
+      `<button type="button" class="college-option">${escapeHtml(c)}</button>`).join('');
+    box.hidden = false;
+    box.querySelectorAll('.college-option').forEach((btn, i) => {
+      btn.onclick = () => { input.value = matches[i]; hide(); updateMail(); input.focus(); };
+    });
+  });
+  input.addEventListener('blur', () => setTimeout(hide, 200));
+  updateMail();
+})();
