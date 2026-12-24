@@ -25,7 +25,7 @@ if (!USE_SUPABASE) console.warn('[vibzi] Supabase not configured — using in-me
 if (SESSION_SECRET === 'dev-only-change-me') console.warn('[vibzi] SESSION_SECRET not set — set a long random value in production.');
 
 // ---------- storage layer ----------
-const mem = { users: new Map(), messages: [], blocks: [], nextMsgId: 1 }; // local-dev store
+const mem = { users: new Map(), messages: [], blocks: [], reports: [], nextMsgId: 1, nextReportId: 1 }; // local-dev store
 
 async function sb(pathname, options = {}) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
@@ -161,6 +161,49 @@ const store = {
     await sb(`vibzi_blocks?blocker_sub=eq.${encodeURIComponent(blocker)}&blocked_sub=eq.${encodeURIComponent(blocked)}`,
       { method: 'DELETE' });
   },
+  // --- reports ---
+  async recentReports(reporter, sinceMs) {
+    if (!USE_SUPABASE) {
+      return mem.reports.filter(r => r.reporter_sub === reporter && r.created_at > sinceMs);
+    }
+    const e = encodeURIComponent(reporter);
+    const since = new Date(sinceMs).toISOString();
+    return sb(`vibzi_reports?reporter_sub=eq.${e}&created_at=gt.${encodeURIComponent(since)}&select=id`);
+  },
+  async insertReport(reporter, reported, reason, note) {
+    if (!USE_SUPABASE) {
+      const r = { id: mem.nextReportId++, reporter_sub: reporter, reported_sub: reported,
+                  reason, note, created_at: Date.now() };
+      mem.reports.push(r); return r;
+    }
+    const rows = await sb('vibzi_reports', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ reporter_sub: reporter, reported_sub: reported, reason, note }),
+    });
+    return rows[0];
+  },
+  // --- delete account: user row + their messages/blocks/reports-by-them ---
+  async deleteAccount(sub) {
+    if (!USE_SUPABASE) {
+      mem.users.delete(sub);
+      mem.messages = mem.messages.filter(m => m.sender_sub !== sub && m.recipient_sub !== sub);
+      mem.blocks = mem.blocks.filter(b => b.blocker_sub !== sub && b.blocked_sub !== sub);
+      mem.reports = mem.reports.filter(r => r.reporter_sub !== sub);
+      return;
+    }
+    const e = encodeURIComponent(sub);
+    // Tables added by later migrations may not exist yet; a missing
+    // table means there is nothing of theirs to delete in it.
+    const del = async pathname => {
+      try { await sb(pathname, { method: 'DELETE' }); }
+      catch (err) { if (!chatNotSetUp(err)) throw err; }
+    };
+    await del(`vibzi_messages?or=(sender_sub.eq.${e},recipient_sub.eq.${e})`);
+    await del(`vibzi_blocks?or=(blocker_sub.eq.${e},blocked_sub.eq.${e})`);
+    await del(`vibzi_reports?reporter_sub=eq.${e}`);
+    await sb(`vibzi_users?google_sub=eq.${e}`, { method: 'DELETE' });
+  },
 };
 
 function rowToMessage(r) {
@@ -197,11 +240,11 @@ function rateLimited(sub) {
 function recordSend(sub) {
   const arr = sendLog.get(sub) || []; arr.push(Date.now()); sendLog.set(sub, arr);
 }
-const chatNotSetUp = err => /vibzi_(messages|blocks)/.test(err.message) &&
+const chatNotSetUp = err => /vibzi_(messages|blocks|reports)/.test(err.message) &&
   /(404|PGRST205|does not exist|Could not find)/.test(err.message);
 
 // Optional profile columns added by later migrations.
-const OPTIONAL_COLUMNS = ['gender', 'status', 'campus'];
+const OPTIONAL_COLUMNS = ['gender', 'status', 'campus', 'voice_status', 'streak_days', 'last_visible_date'];
 // PostgREST/Postgres errors when an optional column doesn't exist yet.
 const isColumnError = (err, col) => err.message.includes(col) &&
   /(PGRST204|42703|does not exist|Could not find)/.test(err.message);
@@ -219,6 +262,9 @@ function userToRow(u) {
     ...(u.gender !== undefined ? { gender: u.gender } : {}),
     ...(u.status !== undefined ? { status: u.status } : {}),
     ...(u.campus !== undefined ? { campus: u.campus } : {}),
+    ...(u.voice_status !== undefined ? { voice_status: u.voice_status } : {}),
+    ...(u.streak_days !== undefined ? { streak_days: u.streak_days } : {}),
+    ...(u.last_visible_date !== undefined ? { last_visible_date: u.last_visible_date } : {}),
     photo_url: u.photo_url || null, handles: u.handles || [],
     lat: u.lat ?? null, lng: u.lng ?? null,
     visible_until: u.visible_until ? new Date(u.visible_until).toISOString() : null,
@@ -232,6 +278,9 @@ function rowToUser(r) {
     gender: 'gender' in r ? r.gender : undefined, // undefined pre-migration
     status: 'status' in r ? r.status : undefined,
     campus: 'campus' in r ? r.campus : undefined,
+    voice_status: 'voice_status' in r ? r.voice_status : undefined,
+    streak_days: 'streak_days' in r ? r.streak_days : undefined,
+    last_visible_date: 'last_visible_date' in r ? r.last_visible_date : undefined,
     photo_url: r.photo_url, handles: r.handles || [],
     lat: r.lat, lng: r.lng,
     visible_until: r.visible_until ? Date.parse(r.visible_until) : null,
@@ -332,10 +381,19 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
+// Honest badge: NOT identity verification (we can't verify Insta/Snap
+// ownership). "Complete profile" = photo + at least one handle +
+// status or campus set.
+const isCompleteProfile = u => Boolean(u && u.photo_url &&
+  (u.handles || []).length && (u.status || u.campus));
+
 function publicProfile(u) {
   return { name: u.name, gender: u.gender ?? null,
            status: u.status ?? null, campus: u.campus ?? null,
-           photo_url: u.photo_url || null, handles: u.handles || [] };
+           voice_status: u.voice_status ?? null,
+           streak_days: u.streak_days ?? 0,
+           photo_url: u.photo_url || null, handles: u.handles || [],
+           complete: isCompleteProfile(u) };
 }
 
 async function requireUser(req, res) {
@@ -374,7 +432,8 @@ const server = http.createServer(async (req, res) => {
         user = await store.upsertUser({
           google_sub: info.sub, email: info.email, name: info.name || 'Vibzi user',
           photo_url: info.picture || null, handles: [], gender: null,
-          status: null, campus: null, lat: null, lng: null,
+          status: null, campus: null, voice_status: null,
+          streak_days: 0, last_visible_date: null, lat: null, lng: null,
           visible_until: null, last_fix_at: null,
         });
       }
@@ -385,13 +444,26 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true },
         { 'Set-Cookie': 'vibzi_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax' });
     }
-    if (p === '/api/me') {
+    if (p === '/api/me' && req.method === 'GET') {
       const user = await requireUser(req, res); if (!user) return;
       return sendJson(res, 200, {
         user: publicProfile(user),
         visible: Boolean(user.visible_until && user.visible_until > Date.now()),
         visibleUntil: user.visible_until,
       });
+    }
+    if (p === '/api/me' && req.method === 'DELETE') {
+      const user = await requireUser(req, res); if (!user) return;
+      await store.deleteAccount(user.google_sub);
+      sendLog.delete(user.google_sub);
+      waveLog.delete(user.google_sub);
+      for (const k of [...wavePairLog.keys()]) {
+        if (k.startsWith(user.google_sub + '>') || k.endsWith('>' + user.google_sub)) {
+          wavePairLog.delete(k);
+        }
+      }
+      return sendJson(res, 200, { ok: true, deleted: true },
+        { 'Set-Cookie': 'vibzi_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax' });
     }
     if (p === '/api/profile' && req.method === 'PUT') {
       const user = await requireUser(req, res); if (!user) return;
@@ -430,6 +502,17 @@ const server = http.createServer(async (req, res) => {
           } else return sendJson(res, 400, { error: `bad-${field}` });
         }
       }
+      if (body.voice_status !== undefined) {
+        // Up to 10s voice note as data URL, capped ~300KB base64.
+        if (body.voice_status === null || body.voice_status === '') user.voice_status = null;
+        else if (typeof body.voice_status === 'string' &&
+                 /^data:audio\/[a-z0-9.+-]+(;codecs=[^;,]+)?;base64,/i.test(body.voice_status)) {
+          if (body.voice_status.length > 300_000) {
+            return sendJson(res, 400, { error: 'voice-too-large' });
+          }
+          user.voice_status = body.voice_status;
+        } else return sendJson(res, 400, { error: 'bad-voice' });
+      }
       const saved = await store.upsertUser(user);
       return sendJson(res, 200, { user: publicProfile(saved) });
     }
@@ -454,8 +537,21 @@ const server = http.createServer(async (req, res) => {
       user.lat = lat; user.lng = lng;
       user.last_fix_at = Date.now();
       user.visible_until = Date.now() + VISIBLE_MS;
-      await store.upsertUser(user);
-      return sendJson(res, 200, { visible: true, visibleUntil: user.visible_until });
+      // Streak: consecutive IST days going visible.
+      const istDate = offsetDays => new Date(
+        Date.now() + 5.5 * 3600000 + offsetDays * 86400000).toISOString().slice(0, 10);
+      const today = istDate(0), yesterday = istDate(-1);
+      if (user.last_visible_date === today) {
+        user.streak_days = Math.max(1, user.streak_days || 0);
+      } else if (user.last_visible_date === yesterday) {
+        user.streak_days = (user.streak_days || 0) + 1;
+      } else {
+        user.streak_days = 1;
+      }
+      user.last_visible_date = today;
+      const savedVisible = await store.upsertUser(user);
+      return sendJson(res, 200, { visible: true, visibleUntil: user.visible_until,
+        streak_days: savedVisible.streak_days ?? user.streak_days });
     }
     if (p === '/api/visible/hide' && req.method === 'POST') {
       const user = await requireUser(req, res); if (!user) return;
@@ -471,8 +567,12 @@ const server = http.createServer(async (req, res) => {
       if (!user.visible_until || user.visible_until <= Date.now() || user.lat == null) {
         return sendJson(res, 200, { visible: false, people: [] });
       }
+      let blocks = [];
+      try { blocks = await store.blocksFor(user.google_sub); }
+      catch (err) { if (!chatNotSetUp(err)) throw err; }
       const others = (await store.allVisible())
-        .filter(o => o.google_sub !== user.google_sub && o.lat != null)
+        .filter(o => o.google_sub !== user.google_sub && o.lat != null &&
+          !isBlockedPair(blocks, user.google_sub, o.google_sub))
         .map(o => {
           const dist = haversineM(user.lat, user.lng, o.lat, o.lng);
           return { o, dist };
@@ -482,9 +582,12 @@ const server = http.createServer(async (req, res) => {
         .map(({ o, dist }) => ({
           chat: chatToken(o.google_sub),
           name: o.name, photo_url: o.photo_url || null, handles: o.handles || [],
+          complete: isCompleteProfile(o),
           ...(o.gender ? { gender: o.gender } : {}), // only if they set it
           ...(o.status ? { status: o.status } : {}),
           ...(o.campus ? { campus: o.campus } : {}),
+          ...(o.voice_status ? { voice_status: o.voice_status } : {}),
+          ...((o.streak_days || 0) >= 2 ? { streak_days: o.streak_days } : {}),
           distance: distanceBucket(dist), // bucket only, never exact
           ring: dist < radius / 3 ? 1 : dist < (2 * radius) / 3 ? 2 : 3,
           sector: bearingSector(user.lat, user.lng, o.lat, o.lng),
@@ -514,6 +617,7 @@ const server = http.createServer(async (req, res) => {
             return {
               chat: chatToken(c.peerSub),
               name: peer?.name || 'Vibzi user', photo_url: peer?.photo_url || null,
+              complete: isCompleteProfile(peer),
               lastBody: c.last.body.slice(0, 80), lastAt: c.last.created_at,
               unread: c.unread,
             };
@@ -534,7 +638,8 @@ const server = http.createServer(async (req, res) => {
         const list = blocks.filter(b => b.blocker_sub === user.google_sub).map(b => {
           const peer = bySub.get(b.blocked_sub);
           return { chat: chatToken(b.blocked_sub), name: peer?.name || 'Vibzi user',
-                   photo_url: peer?.photo_url || null };
+                   photo_url: peer?.photo_url || null,
+                   complete: isCompleteProfile(peer) };
         });
         return sendJson(res, 200, { blocked: list });
       } catch (err) {
@@ -542,7 +647,7 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
     }
-    const chatMatch = p.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(messages|block|unblock|wave)$/);
+    const chatMatch = p.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(messages|block|unblock|wave|report)$/);
     if (chatMatch) {
       const user = await requireUser(req, res); if (!user) return;
       try {
@@ -559,6 +664,29 @@ const server = http.createServer(async (req, res) => {
         if (chatMatch[2] === 'unblock' && req.method === 'POST') {
           await store.removeBlock(user.google_sub, peer.google_sub);
           return sendJson(res, 200, { ok: true, blocked: false });
+        }
+        if (chatMatch[2] === 'report' && req.method === 'POST') {
+          const { reason, note } = await readBody(req);
+          if (!['spam', 'harassment', 'fake-profile', 'other'].includes(reason)) {
+            return sendJson(res, 400, { error: 'bad-reason' });
+          }
+          const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+          if (note !== undefined && typeof note !== 'string') {
+            return sendJson(res, 400, { error: 'bad-note' });
+          }
+          // Max 5 reports/day/reporter (DB-backed, survives restarts).
+          const recent = await store.recentReports(
+            user.google_sub, Date.now() - 24 * 3600000);
+          if (recent.length >= 5) {
+            return sendJson(res, 429, { error: 'report-rate-limited' });
+          }
+          await store.insertReport(
+            user.google_sub, peer.google_sub, reason, cleanNote || null);
+          // Reporting auto-blocks them. If the blocks table is missing
+          // the report still counts; blocking just can't persist yet.
+          try { await store.addBlock(user.google_sub, peer.google_sub); }
+          catch (err) { if (!chatNotSetUp(err)) throw err; }
+          return sendJson(res, 200, { ok: true, reported: true, blocked: true });
         }
         if (chatMatch[2] === 'wave' && req.method === 'POST') {
           if (blocked) return sendJson(res, 403, { error: 'blocked' });
@@ -603,7 +731,8 @@ const server = http.createServer(async (req, res) => {
           await store.markRead(user.google_sub, peer.google_sub);
           return sendJson(res, 200, {
             peer: { chat: chatToken(peer.google_sub), name: peer.name,
-                    photo_url: peer.photo_url || null },
+                    photo_url: peer.photo_url || null,
+                    complete: isCompleteProfile(peer) },
             messages: msgs.map(m => ({
               id: m.id, mine: m.sender_sub === user.google_sub,
               body: m.body, created_at: m.created_at,
@@ -638,7 +767,10 @@ const server = http.createServer(async (req, res) => {
         }
         return sendJson(res, 404, { error: 'not-found' });
       } catch (err) {
-        if (chatNotSetUp(err)) return sendJson(res, 503, { error: 'chat-not-set-up' });
+        if (chatNotSetUp(err)) {
+          return sendJson(res, 503, { error: chatMatch[2] === 'report'
+            ? 'report-not-set-up' : 'chat-not-set-up' });
+        }
         throw err;
       }
     }

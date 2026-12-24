@@ -19,6 +19,7 @@
 
 <!-- ===== Login page (shown first, signed-out users see only this) ===== -->
 <section id="loginPage" class="login-page">
+  <button class="theme-toggle theme-toggle-login" data-theme-toggle aria-label="Toggle dark mode">🌙</button>
   <div class="lang-toggle" id="langToggleLogin"></div>
   <div class="login-card">
     <img src="/logo.svg" alt="Vibzi logo" class="logo-img">
@@ -42,6 +43,7 @@
         <div id="greetingText" class="serif"></div>
         <div class="greeting-sub" data-i18n="greetingSub"></div>
       </div>
+      <button class="theme-toggle" data-theme-toggle aria-label="Toggle dark mode">🌙</button>
       <div class="lang-toggle" id="langToggleApp"></div>
       <img id="headerPhoto" class="avatar" alt="">
     </div>
@@ -50,6 +52,7 @@
   <main>
     <!-- Radar section -->
     <section id="section-radar" class="app-section">
+      <div id="nearbyCount" class="nearby-count" hidden></div>
       <div class="radar-wrap">
         <div id="radar" class="radar">
           <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
@@ -72,6 +75,7 @@
       </div>
       <div class="gender-filter-row campus-row">
         <button data-campus-toggle aria-pressed="false" data-i18n="campusOnly"></button>
+        <button data-friends-toggle aria-pressed="false" data-i18n="friendsOnly"></button>
       </div>
       <p id="radarStatus" class="status"></p>
       <button id="goVisibleBtn" class="primary-btn"></button>
@@ -88,6 +92,7 @@
       </div>
       <div class="gender-filter-row campus-row">
         <button data-campus-toggle aria-pressed="false" data-i18n="campusOnly"></button>
+        <button data-friends-toggle aria-pressed="false" data-i18n="friendsOnly"></button>
       </div>
       <div id="nearbyList"></div>
     </section>
@@ -106,9 +111,11 @@
         <button id="threadBack" class="ghost-btn thread-back">‹</button>
         <img id="threadPhoto" class="avatar" alt="">
         <div id="threadName" class="person-name"></div>
+        <button id="threadReport" class="ghost-btn danger thread-report"></button>
         <button id="threadBlock" class="ghost-btn danger thread-block"></button>
       </div>
       <div id="threadMessages" class="thread-messages"></div>
+      <div id="icebreakers" class="icebreakers" hidden></div>
       <p id="threadError" class="error" hidden></p>
       <div class="thread-send">
         <input id="threadInput" type="text" maxlength="500" autocomplete="off">
@@ -141,6 +148,15 @@
         <label class="field"><span data-i18n="campusLabel"></span>
           <input type="text" id="campusInput" maxlength="60">
         </label>
+        <div id="ownStreak" class="own-streak" hidden></div>
+        <div class="field voice-field"><span data-i18n="voiceLabel"></span>
+          <div class="voice-row">
+            <button id="recordVoiceBtn" class="ghost-btn voice-btn"></button>
+            <button id="playVoiceBtn" class="ghost-btn voice-btn" hidden></button>
+            <button id="deleteVoiceBtn" class="ghost-btn danger voice-btn" hidden></button>
+          </div>
+          <p id="voiceStatus" class="voice-status" hidden></p>
+        </div>
       </div>
       <div id="handlesEditor"></div>
       <button id="addInstaBtn" class="ghost-btn"></button>
@@ -150,6 +166,7 @@
       <button id="saveProfileBtn" class="primary-btn"></button>
       <button id="inviteBtn" class="ghost-btn"></button>
       <button id="logoutBtn" class="ghost-btn danger"></button>
+      <button id="deleteAccountBtn" class="ghost-btn danger delete-account"></button>
     </section>
   </main>
 
@@ -169,11 +186,26 @@
       <div id="sheetDist" class="person-dist"></div>
       <div id="sheetStatus" class="person-status" hidden></div>
       <div id="sheetCampus" class="person-campus" hidden></div>
+      <button id="sheetVoice" class="ghost-btn sheet-voice" hidden></button>
       <div id="sheetHandles"></div>
       <button id="sheetWave" class="ghost-btn sheet-wave"></button>
       <button id="sheetChat" class="primary-btn"></button>
+      <button id="sheetReport" class="ghost-btn danger sheet-report"></button>
       <p id="sheetMsg" class="saved" hidden></p>
     </div>
+  </div>
+</div>
+
+<!-- Report dialog: shared by person sheet + chat thread -->
+<div id="reportSheet" class="sheet-backdrop" hidden>
+  <div class="sheet report-sheet">
+    <button id="reportClose" class="sheet-close" aria-label="Close">×</button>
+    <div id="reportTitle" class="person-name"></div>
+    <div id="reportReasons" class="report-reasons"></div>
+    <input id="reportNote" type="text" maxlength="200" autocomplete="off">
+    <p id="reportError" class="error" hidden></p>
+    <button id="reportSubmit" class="primary-btn"></button>
+    <button id="reportCancel" class="ghost-btn"></button>
   </div>
 </div>
 

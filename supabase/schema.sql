@@ -16,6 +16,9 @@ create table if not exists public.vibzi_users (
   gender        text check (gender in ('female', 'male')),  -- optional, self-declared; null = not set
   status        text,                      -- optional short status mood (<=60 chars)
   campus        text,                      -- optional campus/college name (<=60 chars)
+  voice_status  text,                      -- optional <=10s voice note data URL (~300KB cap)
+  streak_days   int not null default 0,    -- consecutive IST days going visible
+  last_visible_date date,
   lat           double precision,          -- last fix; never sent to other users
   lng           double precision,
   visible_until timestamptz,               -- null/past = hidden (auto-hide)
@@ -68,3 +71,26 @@ alter table public.vibzi_users
 -- Existing installs: optional status mood + campus (safe to re-run).
 alter table public.vibzi_users add column if not exists status text;
 alter table public.vibzi_users add column if not exists campus text;
+
+-- Reports: user-submitted safety reports (reason + optional note).
+-- Same rules: RLS on, no public policies, only service_role (server).
+-- Reporting also auto-blocks the reported user (vibzi_blocks row).
+create table if not exists public.vibzi_reports (
+  id            bigint generated always as identity primary key,
+  reporter_sub  text not null,
+  reported_sub  text not null,
+  reason        text not null check (reason in ('spam', 'harassment', 'fake-profile', 'other')),
+  note          text check (char_length(note) <= 200),
+  created_at    timestamptz not null default now()
+);
+create index if not exists vibzi_reports_reporter_idx
+  on public.vibzi_reports (reporter_sub, created_at);
+create index if not exists vibzi_reports_reported_idx
+  on public.vibzi_reports (reported_sub, created_at);
+alter table public.vibzi_reports enable row level security;
+grant select, insert, update, delete on public.vibzi_reports to service_role;
+
+-- Existing installs: voice status + streak (safe to re-run).
+alter table public.vibzi_users add column if not exists voice_status text;
+alter table public.vibzi_users add column if not exists streak_days int not null default 0;
+alter table public.vibzi_users add column if not exists last_visible_date date;

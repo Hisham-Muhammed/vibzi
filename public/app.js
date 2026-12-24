@@ -55,6 +55,34 @@ const STRINGS = {
     inviteCopied: 'Invite link copied ✓',
     shareText: 'Join me on Vibzi — see the Insta/Snap IDs of people near you 👋 https://vibzi.onrender.com',
     newPerson: 'New person near you 👋',
+    report: '⚠ Report', reportTitle: 'Report this person',
+    reportSpam: 'Spam', reportHarassment: 'Harassment',
+    reportFake: 'Fake profile', reportOther: 'Other',
+    reportNotePlaceholder: 'Add a note (optional)',
+    reportSubmit: 'Report & block', cancel: 'Cancel',
+    reportDone: 'Reported & blocked ✓',
+    reportRateLimited: 'Too many reports today — try again tomorrow.',
+    reportNotSetUp: 'Reports are not set up on the server yet.',
+    reportFailed: 'Report could not be sent. Try again.',
+    deleteAccount: 'Delete my account',
+    confirmDelete1: 'Delete your Vibzi account? Your profile, IDs, chats and blocks will be removed permanently.',
+    confirmDelete2: 'Really delete? This cannot be undone.',
+    deleteFailed: 'Account could not be deleted. Try again.',
+    completeProfile: 'Complete profile',
+    icebreakerTitle: 'Say hi 👋',
+    icebreakers: ['Hi 👋 Which course are you in?', 'Shall we go for chai? ☕',
+      'Did you come for the fest?', 'Can I follow you on Insta?'],
+    nearbyCount: n => `👥 ${n} ${n === 1 ? 'person' : 'people'} near you`,
+    friendsOnly: '⭐ Friends only',
+    voiceLabel: 'Voice status (optional, up to 10s)',
+    voiceRecord: '🎙 Record', voiceStop: '⏹ Stop', voicePlay: '▶ Play voice',
+    voiceDelete: 'Delete voice', voiceRecording: n => `Recording… ${n}s`,
+    voiceRecorded: 'Voice recorded — tap Save ✓',
+    voiceDeleted: 'Voice status deleted ✓',
+    voiceUnsupported: 'Voice recording is not supported on this browser.',
+    voiceDenied: 'Microphone permission was denied.',
+    voiceTooLarge: 'That voice note is too large. Try a shorter one.',
+    streakDays: n => `🔥 ${n}-day streak`,
   },
   ml: {
     tagline: 'Aduthulla aalukalude Insta & Snap IDs kaanu.',
@@ -108,6 +136,34 @@ const STRINGS = {
     inviteCopied: 'Invite link copy aayi ✓',
     shareText: 'Vibzi-il join cheyyu — aduthulla aalukalude Insta/Snap IDs kaanam 👋 https://vibzi.onrender.com',
     newPerson: 'Puthiya aal aduthu vannu 👋',
+    report: '⚠ Report cheyyu', reportTitle: 'Ee aale report cheyyu',
+    reportSpam: 'Spam', reportHarassment: 'Harassment',
+    reportFake: 'Fake profile', reportOther: 'Vere',
+    reportNotePlaceholder: 'Note add cheyyu (optional aanu)',
+    reportSubmit: 'Report & block', cancel: 'Cancel',
+    reportDone: 'Report cheythu, block-um aayi ✓',
+    reportRateLimited: 'Innu valare kooduthal reports — naale try cheyyu.',
+    reportNotSetUp: 'Server-il reports setup aayittilla.',
+    reportFailed: 'Report ayakkan pattiyilla. Veendum try cheyyu.',
+    deleteAccount: 'Ente account delete cheyyu',
+    confirmDelete1: 'Vibzi account delete cheyyano? Profile, IDs, chats, blocks ellaam permanent aayi pokum.',
+    confirmDelete2: 'Sherikkum delete cheyyano? Pinne thirichu kittilla.',
+    deleteFailed: 'Account delete cheyyan pattiyilla. Veendum try cheyyu.',
+    completeProfile: 'Complete profile',
+    icebreakerTitle: 'Hi parayu 👋',
+    icebreakers: ['Hi 👋 eethu course aanu?', 'Chai kudikkaan pokaam? ☕',
+      'Fest-inu vannathano?', 'Insta follow cheyyaamo?'],
+    nearbyCount: n => `👥 ${n} peru aduthundu`,
+    friendsOnly: '⭐ Friends mathram',
+    voiceLabel: 'Voice status (optional aanu, 10s vare)',
+    voiceRecord: '🎙 Record cheyyu', voiceStop: '⏹ Stop', voicePlay: '▶ Voice kelkku',
+    voiceDelete: 'Voice delete cheyyu', voiceRecording: n => `Recording… ${n}s`,
+    voiceRecorded: 'Voice record aayi — Save tap cheyyu ✓',
+    voiceDeleted: 'Voice status delete aayi ✓',
+    voiceUnsupported: 'Ee browser-il voice recording support illa.',
+    voiceDenied: 'Microphone permission denied aayi.',
+    voiceTooLarge: 'Aa voice note valare valuthaanu. Cheruthu try cheyyu.',
+    streakDays: n => `🔥 ${n} divasam streak`,
   },
 };
 
@@ -117,6 +173,8 @@ let visible = false;
 let radius = 500;
 let genderFilter = 'all'; // 'all' | 'female' | 'male' (client-side filter)
 let campusOnly = false;   // show only people whose campus matches mine
+let friendsOnly = false;  // show only people I've chatted/waved with
+let friendTokens = new Set(); // chat tokens of conversation partners
 let seenPeople = null;    // chat tokens from previous poll; null = baseline
 let audioCtx = null;      // created/resumed on first user gesture
 let heartbeatTimer = null;
@@ -126,6 +184,26 @@ let threadPollTimer = null;
 let currentThread = null; // {chat, name, photo_url}
 const $ = id => document.getElementById(id);
 const t = () => STRINGS[lang];
+
+/* ---------- dark mode ---------- */
+let theme = localStorage.getItem('vibzi-theme') ||
+  (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  document.querySelectorAll('[data-theme-toggle]').forEach(b => {
+    b.textContent = theme === 'dark' ? '☀️' : '🌙';
+  });
+  document.querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', theme === 'dark' ? '#14201a' : '#14532d');
+}
+document.querySelectorAll('[data-theme-toggle]').forEach(b => {
+  b.onclick = () => {
+    theme = theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('vibzi-theme', theme);
+    applyTheme();
+  };
+});
+applyTheme();
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -203,6 +281,10 @@ function applyLanguage() {
   $('goVisibleBtn').textContent = t().goVisible;
   $('hideBtn').textContent = t().hideMe;
   $('inviteBtn').textContent = t().invite;
+  $('deleteAccountBtn').textContent = t().deleteAccount;
+  $('recordVoiceBtn').textContent = mediaRecorder?.state === 'recording' ? t().voiceStop : t().voiceRecord;
+  $('playVoiceBtn').textContent = t().voicePlay;
+  $('deleteVoiceBtn').textContent = t().voiceDelete;
   $('statusInput').placeholder = t().statusPlaceholder;
   $('campusInput').placeholder = t().campusPlaceholder;
   renderLangToggles();
@@ -261,6 +343,7 @@ function enterApp(user) {
   renderRadarStatus();
   if (visible) { startLoops(); refreshNearby(); }
   refreshChatBadge();
+  refreshFriendTokens();
   clearInterval(chatPollTimer);
   chatPollTimer = setInterval(() => {
     refreshChatBadge();
@@ -305,9 +388,16 @@ async function refreshChatBadge() {
     badge.textContent = unreadTotal > 99 ? '99+' : unreadTotal;
   } catch { /* chat may not be set up yet */ }
 }
+async function refreshFriendTokens() {
+  try {
+    const { chats } = await api('/api/chats');
+    friendTokens = new Set(chats.map(c => c.chat));
+  } catch { /* chat may not be set up yet */ }
+}
 async function refreshChats() {
   try {
     const { chats, unreadTotal } = await api('/api/chats');
+    friendTokens = new Set(chats.map(c => c.chat));
     const badge = $('chatBadge');
     badge.hidden = !unreadTotal;
     badge.textContent = unreadTotal > 99 ? '99+' : unreadTotal;
@@ -315,7 +405,7 @@ async function refreshChats() {
       <div class="chat-row" data-chat-row="${i}">
         <img class="person-photo" src="${c.photo_url || '/logo.svg'}" alt="">
         <div class="chat-row-main">
-          <div class="person-name">${escapeHtml(c.name)}</div>
+          <div class="person-name">${escapeHtml(c.name)}${completeBadge(c)}</div>
           <div class="chat-last">${escapeHtml(c.lastBody)}</div>
         </div>
         ${c.unread ? `<span class="chat-unread">${c.unread}</span>` : ''}
@@ -333,8 +423,10 @@ function openThread(peer) {
   currentThread = peer;
   $('personSheet').hidden = true;
   $('threadPhoto').src = peer.photo_url || '/logo.svg';
-  $('threadName').textContent = peer.name;
+  $('threadName').innerHTML = escapeHtml(peer.name) + completeBadge(peer);
   $('threadBlock').textContent = t().block;
+  $('threadReport').textContent = t().report;
+  $('icebreakers').hidden = true;
   $('threadSend').textContent = t().send;
   $('threadInput').placeholder = t().msgPlaceholder;
   $('threadError').hidden = true;
@@ -349,7 +441,8 @@ async function loadThread() {
   try {
     const data = await api(`/api/chats/${currentThread.chat}/messages`);
     if (!currentThread) return;
-    $('threadName').textContent = data.peer.name;
+    currentThread = { ...currentThread, ...data.peer };
+    $('threadName').innerHTML = escapeHtml(data.peer.name) + completeBadge(data.peer);
     $('threadPhoto').src = data.peer.photo_url || '/logo.svg';
     const box = $('threadMessages');
     const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 200 ||
@@ -358,11 +451,27 @@ async function loadThread() {
       <div class="bubble ${m.mine ? 'mine' : 'theirs'}">${escapeHtml(m.body)}
         <div class="bubble-time">${new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
       </div>`).join('') || `<div class="empty-note">${t().noChats}</div>`;
+    renderIcebreakers(!data.messages.length);
     if (nearBottom) window.scrollTo(0, document.body.scrollHeight);
     refreshChatBadge();
   } catch (e) {
+    $('icebreakers').hidden = true;
     showThreadError(e);
   }
+}
+function renderIcebreakers(show) {
+  const box = $('icebreakers');
+  box.hidden = !show;
+  if (!show) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="icebreaker-title">${t().icebreakerTitle}</div>` +
+    t().icebreakers.map((q, i) =>
+      `<button class="icebreaker-chip" data-icebreaker="${i}">${escapeHtml(q)}</button>`).join('');
+  box.querySelectorAll('[data-icebreaker]').forEach(chip => {
+    chip.onclick = () => {
+      $('threadInput').value = t().icebreakers[Number(chip.dataset.icebreaker)];
+      sendThreadMessage(); // sends directly
+    };
+  });
 }
 function showThreadError(e) {
   const code = e.data?.error;
@@ -378,6 +487,7 @@ async function sendThreadMessage() {
   const body = input.value.trim();
   if (!body || !currentThread) return;
   input.value = '';
+  $('icebreakers').hidden = true;
   // Optimistic bubble: show instantly, server confirms in background.
   const box = $('threadMessages');
   const empty = box.querySelector('.empty-note'); if (empty) empty.remove();
@@ -399,12 +509,71 @@ async function sendThreadMessage() {
 $('threadSend').onclick = sendThreadMessage;
 $('threadInput').addEventListener('keydown', e => { if (e.key === 'Enter') sendThreadMessage(); });
 $('threadBack').onclick = () => showSection('chats');
+$('threadReport').onclick = () => {
+  if (currentThread) openReport(currentThread.chat, 'thread');
+};
 $('threadBlock').onclick = async () => {
   if (!currentThread || !confirm(t().confirmBlock)) return;
   try {
     await api(`/api/chats/${currentThread.chat}/block`, { method: 'POST', body: '{}' });
     showSection('chats');
   } catch (e) { showThreadError(e); }
+};
+
+/* ---------- report ---------- */
+let reportTarget = null; // {chat, from: 'sheet' | 'thread'}
+let reportReason = 'spam';
+const REPORT_REASONS = [
+  ['spam', 'reportSpam'], ['harassment', 'reportHarassment'],
+  ['fake-profile', 'reportFake'], ['other', 'reportOther'],
+];
+function openReport(chat, from) {
+  reportTarget = { chat, from };
+  reportReason = 'spam';
+  $('reportTitle').textContent = t().reportTitle;
+  $('reportNote').value = '';
+  $('reportNote').placeholder = t().reportNotePlaceholder;
+  $('reportError').hidden = true;
+  $('reportSubmit').textContent = t().reportSubmit;
+  $('reportSubmit').disabled = false;
+  $('reportCancel').textContent = t().cancel;
+  renderReportReasons();
+  $('reportSheet').hidden = false;
+}
+function renderReportReasons() {
+  $('reportReasons').innerHTML = REPORT_REASONS.map(([value, key]) =>
+    `<button class="report-reason${value === reportReason ? ' active' : ''}" data-reason="${value}">${t()[key]}</button>`).join('');
+  $('reportReasons').querySelectorAll('[data-reason]').forEach(b => {
+    b.onclick = () => { reportReason = b.dataset.reason; renderReportReasons(); };
+  });
+}
+function closeReport() { $('reportSheet').hidden = true; reportTarget = null; }
+$('reportClose').onclick = closeReport;
+$('reportCancel').onclick = closeReport;
+$('reportSheet').addEventListener('click', e => {
+  if (e.target === $('reportSheet')) closeReport();
+});
+$('reportSubmit').onclick = async () => {
+  if (!reportTarget) return;
+  const { chat, from } = reportTarget;
+  $('reportSubmit').disabled = true;
+  try {
+    await api(`/api/chats/${chat}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reportReason, note: $('reportNote').value.trim() }),
+    });
+    closeReport();
+    showToast(t().reportDone); // reported + auto-blocked
+    if (from === 'thread') showSection('chats');
+    else { $('personSheet').hidden = true; refreshNearby(); }
+  } catch (e) {
+    const code = e.data?.error;
+    $('reportError').hidden = false;
+    $('reportError').textContent =
+      code === 'report-rate-limited' ? t().reportRateLimited :
+      code === 'report-not-set-up' ? t().reportNotSetUp : t().reportFailed;
+    $('reportSubmit').disabled = false;
+  }
 };
 
 /* ---------- toast / invite / new-person alert ---------- */
@@ -466,13 +635,14 @@ async function goVisible() {
   if (!me.handles?.length) { $('radarStatus').textContent = t().needIds; return; }
   try {
     const pos = await getPosition();
-    await api('/api/visible', {
+    const vis = await api('/api/visible', {
       method: 'POST',
       body: JSON.stringify({
         lat: pos.coords.latitude, lng: pos.coords.longitude,
         accuracy: pos.coords.accuracy,
       }),
     });
+    if (typeof vis.streak_days === 'number') me.streak_days = vis.streak_days;
     visible = true;
     seenPeople = null; // first poll is the baseline — no alert
     renderRadarStatus();
@@ -545,6 +715,18 @@ document.querySelectorAll('[data-campus-toggle]').forEach(b => {
   };
 });
 
+document.querySelectorAll('[data-friends-toggle]').forEach(b => {
+  b.onclick = async () => {
+    friendsOnly = !friendsOnly;
+    document.querySelectorAll('[data-friends-toggle]').forEach(x => {
+      x.classList.toggle('active', friendsOnly);
+      x.setAttribute('aria-pressed', String(friendsOnly));
+    });
+    if (friendsOnly) await refreshFriendTokens();
+    renderPeople(lastPeopleAll);
+  };
+});
+
 async function refreshNearby() {
   if (!visible) { renderPeople([]); return; }
   try {
@@ -568,8 +750,12 @@ let lastPeople = [];    // currently shown (after gender filter)
 let lastPeopleAll = []; // full nearby response, for re-filtering
 function renderPeople(people) {
   lastPeopleAll = people;
+  const countEl = $('nearbyCount');
+  countEl.hidden = !visible;
+  countEl.textContent = t().nearbyCount(people.length); // unfiltered count
   // People who didn't set gender show only under All.
   if (genderFilter !== 'all') people = people.filter(p => p.gender === genderFilter);
+  if (friendsOnly) people = people.filter(p => friendTokens.has(p.chat));
   if (campusOnly && me?.campus) {
     const mine = me.campus.trim().toLowerCase();
     people = people.filter(p => (p.campus || '').trim().toLowerCase() === mine);
@@ -588,8 +774,9 @@ function renderPeople(people) {
     <div class="person-card" data-person="${people.indexOf(p)}">
       <img class="person-photo" src="${p.photo_url || '/logo.svg'}" alt="">
       <div>
-        <div class="person-name">${escapeHtml(p.name)}</div>
+        <div class="person-name">${escapeHtml(p.name)}${completeBadge(p)}${streakBadge(p)}</div>
         <div class="person-dist">${p.distance}</div>
+        ${p.voice_status ? `<button class="handle-chip voice-play-chip" data-voice="${people.indexOf(p)}">${t().voicePlay}</button>` : ''}
         ${p.status ? `<div class="person-status">${escapeHtml(p.status)}</div>` : ''}
         ${p.campus ? `<div class="person-campus">🎓 ${escapeHtml(p.campus)}</div>` : ''}
         ${p.handles.map(h => handleChip(h)).join('')}
@@ -610,7 +797,7 @@ function handleChip(h) {
 }
 function openPersonSheet(p) {
   $('sheetPhoto').src = p.photo_url || '/logo.svg';
-  $('sheetName').textContent = p.name;
+  $('sheetName').innerHTML = escapeHtml(p.name) + completeBadge(p) + streakBadge(p);
   $('sheetDist').textContent = p.distance;
   $('sheetHandles').innerHTML = (p.handles || []).map(h => {
     const url = h.platform === 'instagram'
@@ -619,6 +806,9 @@ function openPersonSheet(p) {
     return `<a class="open-btn ${h.platform}" href="${url}" target="_blank" rel="noopener">${label} · @${escapeHtml(h.value)}</a>
             <button class="handle-chip" data-copy="${escapeHtml(h.value)}">${t().copy} @${escapeHtml(h.value)}</button>`;
   }).join('') || '<div class="empty-note">No IDs shared</div>';
+  $('sheetVoice').hidden = !p.voice_status;
+  $('sheetVoice').textContent = t().voicePlay;
+  $('sheetVoice').onclick = () => playVoice(p.voice_status);
   $('sheetStatus').hidden = !p.status;
   $('sheetStatus').textContent = p.status || '';
   $('sheetCampus').hidden = !p.campus;
@@ -650,7 +840,9 @@ function openPersonSheet(p) {
   };
   $('sheetChat').textContent = t().chat;
   $('sheetChat').onclick = () => openThread(
-    { chat: p.chat, name: p.name, photo_url: p.photo_url });
+    { chat: p.chat, name: p.name, photo_url: p.photo_url, complete: p.complete });
+  $('sheetReport').textContent = t().report;
+  $('sheetReport').onclick = () => openReport(p.chat, 'sheet');
   $('personSheet').hidden = false;
 }
 $('sheetClose').onclick = () => { $('personSheet').hidden = true; };
@@ -658,6 +850,12 @@ $('personSheet').addEventListener('click', e => {
   if (e.target === $('personSheet')) $('personSheet').hidden = true;
 });
 document.addEventListener('click', e => {
+  const voiceBtn = e.target.closest('[data-voice]');
+  if (voiceBtn) {
+    const person = lastPeople[Number(voiceBtn.dataset.voice)];
+    if (person?.voice_status) playVoice(person.voice_status);
+    return; // don't open the sheet
+  }
   if (e.target.closest('[data-invite]')) { inviteFriends(); return; }
   const card = e.target.closest('[data-person]');
   if (card && lastPeople[Number(card.dataset.person)]) {
@@ -670,6 +868,26 @@ document.addEventListener('click', e => {
   setTimeout(() => { btn.textContent = t().copy; }, 1500);
 });
 
+// Honest badge: complete profile (photo + handle + status/campus),
+// NOT identity verification.
+function streakBadge(p) {
+  return (p?.streak_days || 0) >= 2
+    ? ` <span class="streak-badge" title="${t().streakDays(p.streak_days)}">🔥${p.streak_days}</span>`
+    : '';
+}
+let voiceAudio = null;
+function playVoice(dataUrl) {
+  try {
+    voiceAudio?.pause();
+    voiceAudio = new Audio(dataUrl);
+    voiceAudio.play().catch(() => {});
+  } catch { /* ignore */ }
+}
+function completeBadge(p) {
+  return p?.complete
+    ? ` <span class="complete-badge" title="${t().completeProfile}" aria-label="${t().completeProfile}">✓</span>`
+    : '';
+}
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -693,6 +911,9 @@ function renderProfileEditor() {
   $('statusInput').value = me.status || '';
   $('campusInput').value = me.campus || '';
   $('profilePhotoPreview').src = me.photo_url || '/logo.svg';
+  $('ownStreak').hidden = !(me.streak_days >= 1);
+  $('ownStreak').textContent = me.streak_days >= 1 ? t().streakDays(me.streak_days) : '';
+  renderVoiceEditor();
   const editor = $('handlesEditor');
   editor.innerHTML = '';
   (me.handles?.length ? me.handles : [{ platform: 'instagram', value: '' }])
@@ -743,10 +964,12 @@ $('saveProfileBtn').onclick = async () => {
         campus: $('campusInput').value.trim() || null,
         handles,
         ...(pendingPhoto !== undefined ? { photo_url: pendingPhoto } : {}),
+        ...(pendingVoice !== undefined ? { voice_status: pendingVoice } : {}),
       }),
     });
     me = user;
     pendingPhoto = undefined;
+    pendingVoice = undefined;
     $('profileError').hidden = true;
     $('profileSaved').hidden = false;
     $('profileSaved').textContent = t().saved;
@@ -761,6 +984,7 @@ $('saveProfileBtn').onclick = async () => {
       e === 'at-inside' ? t().errAtInside(err.data.value) :
       e === 'empty' ? t().errEmpty :
       e === 'photo-too-large' ? t().photoTooLarge :
+      e === 'voice-too-large' || e === 'bad-voice' ? t().voiceTooLarge :
       t().errInvalid(err.data?.value || ''));
   } finally { btn.disabled = false; }
 };
@@ -769,6 +993,101 @@ $('logoutBtn').onclick = async () => {
   if (visible) await api('/api/visible/hide', { method: 'POST', body: '{}' }).catch(() => {});
   await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {});
   location.reload();
+};
+
+$('deleteAccountBtn').onclick = async () => {
+  if (!confirm(t().confirmDelete1)) return;
+  if (!confirm(t().confirmDelete2)) return;
+  const btn = $('deleteAccountBtn'); btn.disabled = true;
+  try {
+    await api('/api/me', { method: 'DELETE' });
+    location.reload(); // cookie cleared server-side -> back to login
+  } catch {
+    btn.disabled = false;
+    showProfileError(t().deleteFailed);
+  }
+};
+
+/* ---------- voice status recorder (max 10s) ---------- */
+let pendingVoice = undefined; // undefined = unchanged, null = delete, string = new
+let mediaRecorder = null;
+let voiceChunks = [];
+let voiceTimer = null;
+function currentVoice() {
+  return pendingVoice !== undefined ? pendingVoice : (me?.voice_status || null);
+}
+function renderVoiceEditor() {
+  const has = Boolean(currentVoice());
+  $('playVoiceBtn').hidden = !has;
+  $('deleteVoiceBtn').hidden = !has;
+  $('playVoiceBtn').textContent = t().voicePlay;
+  $('deleteVoiceBtn').textContent = t().voiceDelete;
+  if (mediaRecorder?.state !== 'recording') {
+    $('recordVoiceBtn').textContent = t().voiceRecord;
+  }
+}
+function voiceNote(msg) {
+  $('voiceStatus').hidden = !msg;
+  $('voiceStatus').textContent = msg || '';
+}
+$('playVoiceBtn').onclick = () => { const v = currentVoice(); if (v) playVoice(v); };
+$('deleteVoiceBtn').onclick = async () => {
+  if (pendingVoice !== undefined && !me?.voice_status) {
+    pendingVoice = undefined; // just discard unsaved recording
+    renderVoiceEditor(); voiceNote('');
+    return;
+  }
+  $('deleteVoiceBtn').disabled = true;
+  try {
+    const { user } = await api('/api/profile', {
+      method: 'PUT', body: JSON.stringify({ voice_status: null }),
+    });
+    me = user; pendingVoice = undefined;
+    renderVoiceEditor(); voiceNote(t().voiceDeleted);
+  } catch { voiceNote(t().chatFailed); }
+  finally { $('deleteVoiceBtn').disabled = false; }
+};
+$('recordVoiceBtn').onclick = async () => {
+  if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    voiceNote(t().voiceUnsupported); return;
+  }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { voiceNote(t().voiceDenied); return; }
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+    .find(m => { try { return MediaRecorder.isTypeSupported(m); } catch { return false; } });
+  try {
+    mediaRecorder = new MediaRecorder(stream, {
+      ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32000,
+    });
+  } catch { stream.getTracks().forEach(tr => tr.stop()); voiceNote(t().voiceUnsupported); return; }
+  voiceChunks = [];
+  mediaRecorder.ondataavailable = e => { if (e.data.size) voiceChunks.push(e.data); };
+  mediaRecorder.onstop = () => {
+    clearInterval(voiceTimer);
+    stream.getTracks().forEach(tr => tr.stop());
+    $('recordVoiceBtn').textContent = t().voiceRecord;
+    const blob = new Blob(voiceChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      if (dataUrl.length > 300_000) { voiceNote(t().voiceTooLarge); return; }
+      pendingVoice = dataUrl;
+      renderVoiceEditor();
+      voiceNote(t().voiceRecorded);
+    };
+    reader.readAsDataURL(blob);
+  };
+  mediaRecorder.start();
+  $('recordVoiceBtn').textContent = t().voiceStop;
+  let secs = 0;
+  voiceNote(t().voiceRecording(0));
+  voiceTimer = setInterval(() => {
+    secs++;
+    voiceNote(t().voiceRecording(secs));
+    if (secs >= 10 && mediaRecorder?.state === 'recording') mediaRecorder.stop();
+  }, 1000);
 };
 
 boot();
@@ -781,7 +1100,7 @@ async function refreshBlocked() {
     $('blockedList').innerHTML = blocked.map((b, i) => `
       <div class="chat-row">
         <img class="person-photo" src="${b.photo_url || '/logo.svg'}" alt="">
-        <div class="chat-row-main"><div class="person-name">${escapeHtml(b.name)}</div></div>
+        <div class="chat-row-main"><div class="person-name">${escapeHtml(b.name)}${completeBadge(b)}</div></div>
         <button class="handle-chip" data-unblock="${i}">${t().unblock || 'Unblock'}</button>
       </div>`).join('');
     $('blockedList').querySelectorAll('[data-unblock]').forEach(btn => {
