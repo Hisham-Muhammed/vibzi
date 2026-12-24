@@ -50,10 +50,11 @@ button { font-family: inherit; cursor: pointer; }
 .app-header { position: relative; padding: 12px 16px 14px; }
 .wallpaper { border-radius: 16px; overflow: hidden; border: 1px solid var(--border); }
 .header-row {
-  display: flex; align-items: center; gap: 12px; margin-top: 12px;
+  display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap;
 }
+.header-row .lang-toggle { order: 4; width: 100%; justify-content: flex-end; }
 .logo-small { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; }
-.greeting { flex: 1; min-width: 0; }
+.greeting { flex: 1; min-width: 140px; }
 #greetingText { font-size: 21px; line-height: 1.15; }
 .greeting-sub { color: var(--muted); font-size: 13px; }
 .avatar {
