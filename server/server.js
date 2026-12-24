@@ -215,10 +215,13 @@ function haversineM(aLat, aLng, bLat, bLng) {
 }
 // Approximate buckets only — exact distance/location never leaves the server.
 function distanceBucket(m) {
-  if (m < 100) return 'under 100 m';
-  if (m < 250) return 'about 100–250 m';
-  if (m < 500) return 'about 250–500 m';
-  return 'about 500 m – 1 km';
+  if (m < 100) return 'Under 100 m away';
+  if (m < 250) return '100-250 m away';
+  if (m < 500) return '250-500 m away';
+  if (m < 1000) return '500 m - 1 km away';
+  if (m < 2000) return '1-2 km away';
+  if (m < 5000) return '2-5 km away';
+  return '5-10 km away';
 }
 // Rough bearing sector for radar placement (8 sectors, no exact position).
 function bearingSector(aLat, aLng, bLat, bLng) {
@@ -409,7 +412,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/nearby') {
       const user = await requireUser(req, res); if (!user) return;
-      const radius = [250, 500, 1000].includes(Number(url.searchParams.get('radius')))
+      const radius = [250, 500, 1000, 2000, 5000, 10000].includes(Number(url.searchParams.get('radius')))
         ? Number(url.searchParams.get('radius')) : 500;
       // Mutual visibility: you only see people while you are visible too.
       if (!user.visible_until || user.visible_until <= Date.now() || user.lat == null) {
@@ -527,7 +530,7 @@ const server = http.createServer(async (req, res) => {
           // Existing conversations can continue even if someone hid.
           const existing = await store.messagesBetween(user.google_sub, peer.google_sub);
           if (!existing.length) {
-            const r = [250, 500, 1000].includes(Number(radius)) ? Number(radius) : 500;
+            const r = [250, 500, 1000, 2000, 5000, 10000].includes(Number(radius)) ? Number(radius) : 500;
             const now = Date.now();
             const bothVisible = user.visible_until > now && peer.visible_until > now &&
               user.lat != null && peer.lat != null;
