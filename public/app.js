@@ -306,7 +306,7 @@ function openThread(peer) {
   showSection('thread');
   loadThread();
   clearInterval(threadPollTimer);
-  threadPollTimer = setInterval(loadThread, 5000);
+  threadPollTimer = setInterval(loadThread, 2500);
 }
 async function loadThread() {
   if (!currentThread) return;
@@ -342,6 +342,12 @@ async function sendThreadMessage() {
   const body = input.value.trim();
   if (!body || !currentThread) return;
   input.value = '';
+  // Optimistic bubble: show instantly, server confirms in background.
+  const box = $('threadMessages');
+  const empty = box.querySelector('.empty-note'); if (empty) empty.remove();
+  box.insertAdjacentHTML('beforeend',
+    `<div class="bubble mine">${escapeHtml(body)}<div class="bubble-time">${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></div>`);
+  window.scrollTo(0, document.body.scrollHeight);
   try {
     await api(`/api/chats/${currentThread.chat}/messages`, {
       method: 'POST', body: JSON.stringify({ body, radius }),
