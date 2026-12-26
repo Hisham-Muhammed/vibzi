@@ -50,6 +50,7 @@ const STRINGS = {
     confirmBlock: 'Block this person? You will not be able to message each other.',
     wave: '👋 Wave', waveSent: 'Wave sent 👋',
     waveCooldown: 'You already waved at them recently. Try again in an hour.',
+    wavedAtYou: name => `👋 ${name} waved at you!`, waveView: 'View', waveDismiss: 'Dismiss',
     statusLabel: 'Status mood (optional)', statusPlaceholder: 'e.g. Chai kudikkaan aarelum? ☕',
     campusLabel: 'Campus / college (optional)', campusPlaceholder: 'Search your college…',
     campusOnly: '🎓 My campus only',
@@ -134,6 +135,7 @@ const STRINGS = {
     confirmBlock: 'Ee aale block cheyyano? Pinne randu perkkum message ayakkan pattilla.',
     wave: '👋 Wave ayakk', waveSent: 'Wave ayachu 👋',
     waveCooldown: 'Avarodu ippol wave ayachittundu. Oru hour kazhinju try cheyyu.',
+    wavedAtYou: name => `👋 ${name} ninakku wave ayachu!`, waveView: 'Kaanu', waveDismiss: 'Pinneedu',
     statusLabel: 'Status mood (optional aanu)', statusPlaceholder: 'eg: Chai kudikkaan aarelum? ☕',
     campusLabel: 'Campus / college (optional aanu)', campusPlaceholder: 'Ninte college search cheyyu…',
     campusOnly: '🎓 Ente campus mathram',
@@ -392,10 +394,11 @@ function showSection(name) {
 /* ---------- chat ---------- */
 async function refreshChatBadge() {
   try {
-    const { unreadTotal } = await api('/api/chats');
+    const { unreadTotal, waves } = await api('/api/chats');
     const badge = $('chatBadge');
     badge.hidden = !unreadTotal;
     badge.textContent = unreadTotal > 99 ? '99+' : unreadTotal;
+    checkWaves(waves);
   } catch { /* chat may not be set up yet */ }
 }
 async function refreshFriendTokens() {
@@ -406,7 +409,8 @@ async function refreshFriendTokens() {
 }
 async function refreshChats() {
   try {
-    const { chats, unreadTotal } = await api('/api/chats');
+    const { chats, unreadTotal, waves } = await api('/api/chats');
+    checkWaves(waves);
     friendTokens = new Set(chats.map(c => c.chat));
     const badge = $('chatBadge');
     badge.hidden = !unreadTotal;
@@ -584,6 +588,52 @@ $('reportSubmit').onclick = async () => {
       code === 'report-not-set-up' ? t().reportNotSetUp : t().reportFailed;
     $('reportSubmit').disabled = false;
   }
+};
+
+
+/* ---------- incoming wave popup ---------- */
+let waveQueue = [];
+let waveShowing = null;
+function seenWaveIds() {
+  try { return new Set(JSON.parse(localStorage.getItem('vibzi-seen-waves') || '[]')); }
+  catch { return new Set(); }
+}
+function markWaveSeen(id) {
+  const seen = seenWaveIds(); seen.add(id);
+  try { localStorage.setItem('vibzi-seen-waves', JSON.stringify([...seen].slice(-100))); } catch {}
+}
+function checkWaves(waves) {
+  if (!Array.isArray(waves)) return;
+  const seen = seenWaveIds();
+  for (const w of waves) {
+    if (seen.has(w.id) || waveShowing?.id === w.id || waveQueue.some(q => q.id === w.id)) continue;
+    if (currentThread && currentThread.chat === w.chat) { markWaveSeen(w.id); continue; }
+    waveQueue.push(w);
+  }
+  showNextWave();
+}
+function showNextWave() {
+  if (waveShowing || !waveQueue.length) return;
+  waveShowing = waveQueue.shift();
+  markWaveSeen(waveShowing.id);
+  $('wavePhoto').src = waveShowing.photo_url || '/logo.svg';
+  $('waveTitle').textContent = t().wavedAtYou(waveShowing.name);
+  $('waveViewBtn').textContent = t().waveView;
+  $('waveDismissBtn').textContent = t().waveDismiss;
+  $('waveSheet').hidden = false;
+  try { navigator.vibrate?.([80, 40, 80]); } catch { /* ignore */ }
+  beep();
+}
+function closeWave() {
+  $('waveSheet').hidden = true;
+  waveShowing = null;
+  showNextWave();
+}
+$('waveDismissBtn').onclick = closeWave;
+$('waveViewBtn').onclick = () => {
+  const w = waveShowing;
+  closeWave();
+  if (w) openThread({ chat: w.chat, name: w.name, photo_url: w.photo_url, complete: w.complete });
 };
 
 /* ---------- toast / invite / new-person alert ---------- */

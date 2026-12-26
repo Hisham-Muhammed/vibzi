@@ -743,12 +743,16 @@ const server = http.createServer(async (req, res) => {
           store.messagesFor(user.google_sub), store.blocksFor(user.google_sub), store.allUsers()]);
         const bySub = new Map(users.map(u => [u.google_sub, u]));
         const convos = new Map();
+        const waveMsgs = [];
         for (const m of msgs) {
           const peerSub = m.sender_sub === user.google_sub ? m.recipient_sub : m.sender_sub;
           if (isBlockedPair(blocks, user.google_sub, peerSub)) continue;
           const c = convos.get(peerSub) || { peerSub, last: null, unread: 0 };
           if (!c.last || m.created_at >= c.last.created_at) c.last = m;
-          if (m.recipient_sub === user.google_sub && !m.read_at) c.unread++;
+          if (m.recipient_sub === user.google_sub && !m.read_at) {
+            c.unread++;
+            if (m.body === '👋 Wave') waveMsgs.push(m);
+          }
           convos.set(peerSub, c);
         }
         const list = [...convos.values()]
@@ -763,7 +767,15 @@ const server = http.createServer(async (req, res) => {
               unread: c.unread,
             };
           });
-        return sendJson(res, 200, { chats: list,
+        const waves = waveMsgs
+          .sort((a, b) => a.created_at - b.created_at)
+          .map(m => {
+            const peer = bySub.get(m.sender_sub);
+            return { id: m.id, chat: chatToken(m.sender_sub),
+              name: peer?.name || 'Vibzi user', photo_url: peer?.photo_url || null,
+              complete: isCompleteProfile(peer), at: m.created_at };
+          });
+        return sendJson(res, 200, { chats: list, waves,
           unreadTotal: list.reduce((n, c) => n + c.unread, 0) });
       } catch (err) {
         if (chatNotSetUp(err)) return sendJson(res, 503, { error: 'chat-not-set-up' });
