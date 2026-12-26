@@ -94,3 +94,48 @@ grant select, insert, update, delete on public.vibzi_reports to service_role;
 alter table public.vibzi_users add column if not exists voice_status text;
 alter table public.vibzi_users add column if not exists streak_days int not null default 0;
 alter table public.vibzi_users add column if not exists last_visible_date date;
+
+-- Private visitor analytics (admin-only /stats.html page).
+-- Daily counters + hashed unique visitors. Raw IPs are never stored:
+-- hash = HMAC(date + IP + user-agent) with the server secret as salt,
+-- so hashes rotate daily. Same rules: RLS on, no public policies,
+-- only service_role (the Vibzi server) can touch these tables.
+create table if not exists public.vibzi_stats (
+  date     date primary key,
+  visits   int not null default 0,  -- real page opens (bots/pings excluded)
+  uniques  int not null default 0,  -- unique visitors that day
+  signups  int not null default 0,  -- first-ever logins
+  visible  int not null default 0,  -- Go-visible taps (not heartbeat)
+  messages int not null default 0   -- chat messages + waves sent
+);
+alter table public.vibzi_stats enable row level security;
+grant select, insert, update, delete on public.vibzi_stats to service_role;
+
+create table if not exists public.vibzi_visitors (
+  date date not null,
+  hash text not null,               -- daily-rotating visitor hash, not an IP
+  primary key (date, hash)
+);
+alter table public.vibzi_visitors enable row level security;
+grant select, insert, update, delete on public.vibzi_visitors to service_role;
+
+-- Atomic daily counter increment, called by the server via RPC.
+create or replace function public.vibzi_bump_stat(p_date date, p_field text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if p_field not in ('visits', 'uniques', 'signups', 'visible', 'messages') then
+    raise exception 'bad stat field: %', p_field;
+  end if;
+  insert into public.vibzi_stats (date) values (p_date)
+    on conflict (date) do nothing;
+  execute format(
+    'update public.vibzi_stats set %I = %I + 1 where date = $1',
+    p_field, p_field) using p_date;
+end;
+$$;
+revoke all on function public.vibzi_bump_stat(date, text) from public, anon, authenticated;
+grant execute on function public.vibzi_bump_stat(date, text) to service_role;

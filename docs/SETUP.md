@@ -166,3 +166,20 @@ vibzi-app/
   .env.example         environment variable names (no real values)
   package.json         npm start
 ```
+
+## Private visitor stats (/stats.html)
+
+The app counts daily page visits, unique visitors (daily-rotating
+hash — raw IPs are never stored), new signups, Go-visible taps and
+messages sent, in the `vibzi_stats` + `vibzi_visitors` tables (see
+the end of `supabase/schema.sql`). Bots and uptime pings are excluded.
+
+To enable on an existing install, run the stats section at the end of
+`supabase/schema.sql` once in the Supabase SQL Editor. Until then the
+app works normally and the stats page just says "not set up yet".
+
+To view: log in at https://vibzi.onrender.com with the admin Gmail
+(hisham7muhammed@gmail.com), then open
+https://vibzi.onrender.com/stats.html — today + last 14 days, plus
+total registered users. Any other account gets "private" (403), and
+logged-out visitors are asked to log in first (401).

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Vibzi — Private Stats</title>
+<link rel="icon" href="/logo.svg">
+<style>
+  :root { --cream:#f7efdd; --paper:#fffaf0; --green:#14532d; --green-soft:#1d6a3c;
+          --orange:#e4572e; --ink:#22301f; --muted:#6b725f; --border:#e3d5b8; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:20px 16px 40px; background:var(--cream); color:var(--ink);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-style: italic;
+       color: var(--green); margin: 8px 0 2px; font-size: 34px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  h2 { color: var(--green); font-size: 17px; margin: 26px 0 10px; }
+  .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:12px; }
+  .card { background:var(--paper); border:1px solid var(--border); border-radius:16px;
+          padding:16px 14px; text-align:center; }
+  .card .num { font-size:32px; font-weight:800; color:var(--green); line-height:1.1; }
+  .card .lbl { color:var(--muted); font-size:13px; margin-top:4px; }
+  .card.hero .num { color:var(--orange); }
+  table { width:100%; border-collapse:collapse; background:var(--paper);
+          border:1px solid var(--border); border-radius:16px; overflow:hidden; font-size:14px; }
+  th, td { padding:10px 8px; text-align:right; border-bottom:1px solid var(--border); }
+  th:first-child, td:first-child { text-align:left; padding-left:14px; }
+  th { background:var(--green); color:var(--cream); font-weight:600; }
+  tr:last-child td { border-bottom:none; }
+  tr.today td { font-weight:700; background:#fdf3df; }
+  .msg { background:var(--paper); border:1px solid var(--border); border-radius:16px;
+         padding:22px; text-align:center; color:var(--muted); line-height:1.6; }
+  .msg a { color:var(--green-soft); font-weight:700; }
+  .note { color:var(--muted); font-size:12.5px; margin-top:14px; line-height:1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Vibzi Stats</h1>
+  <p class="sub">Private — only the admin account can see this page.</p>
+  <div id="content"><div class="msg">Loading…</div></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const card = (num, lbl, hero) =>
+  `<div class="card${hero ? ' hero' : ''}"><div class="num">${num}</div><div class="lbl">${lbl}</div></div>`;
+
+async function load() {
+  let res;
+  try { res = await fetch('/api/stats'); }
+  catch { $('content').innerHTML = '<div class="msg">Could not load stats. Check your connection and refresh.</div>'; return; }
+  if (res.status === 401) {
+    $('content').innerHTML = '<div class="msg">You are not logged in.<br><a href="/">Open Vibzi and log in</a> with the admin Gmail, then come back to this page.</div>';
+    return;
+  }
+  if (res.status === 403) {
+    $('content').innerHTML = '<div class="msg">This page is private.<br>Log in with the admin Gmail account to view stats.</div>';
+    return;
+  }
+  if (res.status === 503) {
+    $('content').innerHTML = '<div class="msg">Stats are not set up yet.<br>Run the stats SQL from <b>supabase/schema.sql</b> in the Supabase SQL Editor, then refresh this page.</div>';
+    return;
+  }
+  if (!res.ok) {
+    $('content').innerHTML = '<div class="msg">Something went wrong loading stats. Refresh to try again.</div>';
+    return;
+  }
+  const d = await res.json();
+  const t = d.today, tot = d.totals;
+  const rows = [...d.days].reverse().map(r =>
+    `<tr${r.date === t.date ? ' class="today"' : ''}><td>${r.date}${r.date === t.date ? ' (today)' : ''}</td>` +
+    `<td>${r.visits}</td><td>${r.uniques}</td><td>${r.signups}</td><td>${r.visible}</td><td>${r.messages}</td></tr>`
+  ).join('');
+  $('content').innerHTML = `
+    <h2>Today (${t.date})</h2>
+    <div class="cards">
+      ${card(t.visits, 'Page visits', true)}
+      ${card(t.uniques, 'Unique visitors')}
+      ${card(t.signups, 'New signups')}
+      ${card(t.visible, 'Went visible')}
+      ${card(t.messages, 'Messages sent')}
+    </div>
+    <h2>All time / last 14 days</h2>
+    <div class="cards">
+      ${card(d.registered, 'Registered users', true)}
+      ${card(tot.visits, 'Visits (14 days)')}
+      ${card(tot.uniques, 'Uniques (14 days)')}
+      ${card(tot.signups, 'Signups (14 days)')}
+      ${card(tot.visible, 'Went visible (14 days)')}
+      ${card(tot.messages, 'Messages (14 days)')}
+    </div>
+    <h2>Last 14 days</h2>
+    <table>
+      <tr><th>Date</th><th>Visits</th><th>Uniques</th><th>Signups</th><th>Visible</th><th>Messages</th></tr>
+      ${rows}
+    </table>
+    <p class="note">Visits count real page opens only (bots and uptime pings excluded).
+    Unique visitors are counted with a daily-rotating hash — raw IP addresses are never stored.
+    "Went visible" counts each time someone taps Go visible (not the heartbeat).</p>`;
+}
+load();
+</script>
+</body>
+</html>

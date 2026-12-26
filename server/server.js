@@ -25,7 +25,8 @@ if (!USE_SUPABASE) console.warn('[vibzi] Supabase not configured — using in-me
 if (SESSION_SECRET === 'dev-only-change-me') console.warn('[vibzi] SESSION_SECRET not set — set a long random value in production.');
 
 // ---------- storage layer ----------
-const mem = { users: new Map(), messages: [], blocks: [], reports: [], nextMsgId: 1, nextReportId: 1 }; // local-dev store
+const mem = { users: new Map(), messages: [], blocks: [], reports: [], nextMsgId: 1, nextReportId: 1,
+              stats: new Map(), visitors: new Set() }; // local-dev store
 
 async function sb(pathname, options = {}) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
@@ -288,6 +289,122 @@ function rowToUser(r) {
   };
 }
 
+
+// ---------- private visitor analytics ----------
+// Daily counters in vibzi_stats + hashed uniques in vibzi_visitors.
+// Raw IPs are never stored: unique hash = HMAC(date + IP + UA) with the
+// session secret as salt, so hashes rotate daily and can't be reversed.
+// Counting is fire-and-forget and fully swallowed on error — if the
+// stats tables don't exist yet (SQL not run), the app is unaffected.
+const ADMIN_EMAIL = 'hisham7muhammed@gmail.com';
+const istToday = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+const BOT_UA = /bot|crawl|spider|uptimerobot|pingdom|headless|curl|wget|python-requests|facebookexternalhit|whatsapp|telegram|preview|monitor|healthcheck|lighthouse|node-fetch/i;
+let statsBrokenUntil = 0; // back off if tables missing, retry every 5 min
+const statsNotSetUp = err => /vibzi_(stats|visitors)/.test(err.message) &&
+  /(404|PGRST205|does not exist|Could not find)/.test(err.message);
+
+function memStatRow(date) {
+  if (!mem.stats.has(date)) {
+    mem.stats.set(date, { date, visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
+  }
+  return mem.stats.get(date);
+}
+async function bumpStat(field) {
+  const date = istToday();
+  if (!USE_SUPABASE) { memStatRow(date)[field]++; return; }
+  if (Date.now() < statsBrokenUntil) return;
+  try {
+    // Atomic increment via RPC (created by schema.sql).
+    await sb('rpc/vibzi_bump_stat', {
+      method: 'POST', body: JSON.stringify({ p_date: date, p_field: field }),
+    });
+  } catch (err) {
+    if (statsNotSetUp(err)) {
+      // Stats tables not created yet — stay quiet, retry in 5 minutes.
+      statsBrokenUntil = Date.now() + 5 * 60000;
+      return;
+    }
+    // RPC missing but table exists: read-modify-write fallback.
+    try {
+      const rows = await sb(`vibzi_stats?date=eq.${date}&select=*`);
+      const row = rows[0] || { date, visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 };
+      row[field] = (row[field] || 0) + 1;
+      await sb('vibzi_stats?on_conflict=date', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify(row),
+      });
+    } catch (err2) {
+      if (statsNotSetUp(err2)) statsBrokenUntil = Date.now() + 5 * 60000;
+    }
+  }
+}
+const bump = field => { bumpStat(field).catch(() => {}); }; // fire-and-forget
+
+// In-memory throttle: hashes already checked today skip the DB round-trip.
+const seenHashes = new Set();
+let seenHashesDate = '';
+async function trackUnique(hash) {
+  const date = istToday();
+  if (seenHashesDate !== date) { seenHashes.clear(); seenHashesDate = date; }
+  if (seenHashes.has(hash)) return;
+  seenHashes.add(hash);
+  if (!USE_SUPABASE) {
+    const key = `${date}:${hash}`;
+    if (!mem.visitors.has(key)) { mem.visitors.add(key); memStatRow(date).uniques++; }
+    return;
+  }
+  if (Date.now() < statsBrokenUntil) return;
+  try {
+    const inserted = await sb('vibzi_visitors?on_conflict=date,hash', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+      body: JSON.stringify({ date, hash }),
+    });
+    if (inserted && inserted.length) bump('uniques');
+  } catch (err) {
+    if (statsNotSetUp(err)) statsBrokenUntil = Date.now() + 5 * 60000;
+  }
+}
+function trackVisit(req) {
+  const ua = req.headers['user-agent'] || '';
+  if (!ua || BOT_UA.test(ua)) return; // bots / uptime pings excluded
+  bump('visits');
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')
+    .split(',')[0].trim();
+  const hash = crypto.createHmac('sha256', SESSION_SECRET)
+    .update(`${istToday()}|${ip}|${ua}`).digest('hex').slice(0, 32);
+  trackUnique(hash).catch(() => {});
+}
+async function getStats() {
+  const days = [];
+  for (let i = 13; i >= 0; i--) {
+    days.push(new Date(Date.now() + 5.5 * 3600000 - i * 86400000).toISOString().slice(0, 10));
+  }
+  let rows;
+  if (!USE_SUPABASE) {
+    rows = days.map(d => mem.stats.get(d) ||
+      { date: d, visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
+  } else {
+    const found = await sb(
+      `vibzi_stats?date=gte.${days[0]}&order=date.asc&select=*`); // throws if missing
+    const byDate = new Map(found.map(r => [r.date, r]));
+    rows = days.map(d => byDate.get(d) ||
+      { date: d, visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
+  }
+  const clean = rows.map(r => ({
+    date: r.date, visits: r.visits || 0, uniques: r.uniques || 0,
+    signups: r.signups || 0, visible: r.visible || 0, messages: r.messages || 0,
+  }));
+  const totals = clean.reduce((t, r) => ({
+    visits: t.visits + r.visits, uniques: t.uniques + r.uniques,
+    signups: t.signups + r.signups, visible: t.visible + r.visible,
+    messages: t.messages + r.messages,
+  }), { visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
+  const registered = (await store.allUsers()).length;
+  return { today: clean[clean.length - 1], days: clean, totals, registered };
+}
+
 // ---------- helpers ----------
 function haversineM(aLat, aLng, bLat, bLng) {
   const R = 6371000, toRad = d => d * Math.PI / 180;
@@ -428,6 +545,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 401, { error: 'wrong-issuer' });
       }
       let user = await store.getUser(info.sub);
+      const isNewUser = !user;
       if (!user) {
         user = await store.upsertUser({
           google_sub: info.sub, email: info.email, name: info.name || 'Vibzi user',
@@ -437,6 +555,7 @@ const server = http.createServer(async (req, res) => {
           visible_until: null, last_fix_at: null,
         });
       }
+      if (isNewUser) bump('signups');
       const cookie = `vibzi_session=${signSession(info.sub)}; HttpOnly; Path=/; Max-Age=${30 * 24 * 3600}; SameSite=Lax${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
       return sendJson(res, 200, { user: publicProfile(user) }, { 'Set-Cookie': cookie });
     }
@@ -534,6 +653,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'location-jump' });
         }
       }
+      const wasVisible = Boolean(user.visible_until && user.visible_until > Date.now());
       user.lat = lat; user.lng = lng;
       user.last_fix_at = Date.now();
       user.visible_until = Date.now() + VISIBLE_MS;
@@ -550,6 +670,7 @@ const server = http.createServer(async (req, res) => {
       }
       user.last_visible_date = today;
       const savedVisible = await store.upsertUser(user);
+      if (!wasVisible) bump('visible');
       return sendJson(res, 200, { visible: true, visibleUntil: user.visible_until,
         streak_days: savedVisible.streak_days ?? user.streak_days });
     }
@@ -720,6 +841,7 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 429, { error: 'rate-limited' });
           }
           const m = await store.insertMessage(user.google_sub, peer.google_sub, '👋 Wave');
+          bump('messages');
           wavePairLog.set(pairKey, now);
           waveLog.set(user.google_sub, [...myWaves, now]);
           return sendJson(res, 200, { ok: true, message: {
@@ -762,6 +884,7 @@ const server = http.createServer(async (req, res) => {
           }
           recordSend(user.google_sub);
           const m = await store.insertMessage(user.google_sub, peer.google_sub, text);
+          bump('messages');
           return sendJson(res, 200, { message: {
             id: m.id, mine: true, body: m.body, created_at: m.created_at } });
         }
@@ -774,7 +897,20 @@ const server = http.createServer(async (req, res) => {
         throw err;
       }
     }
+    if (p === '/api/stats' && req.method === 'GET') {
+      const user = await requireUser(req, res); if (!user) return;
+      if ((user.email || '').toLowerCase() !== ADMIN_EMAIL) {
+        return sendJson(res, 403, { error: 'admin-only' });
+      }
+      try {
+        return sendJson(res, 200, await getStats());
+      } catch (err) {
+        if (statsNotSetUp(err)) return sendJson(res, 503, { error: 'stats-not-set-up' });
+        throw err;
+      }
+    }
     if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'not-found' });
+    if (p === '/' && req.method === 'GET') trackVisit(req); // fire-and-forget
     return serveStatic(req, res, p);
   } catch (err) {
     console.error('[vibzi]', err.message);
