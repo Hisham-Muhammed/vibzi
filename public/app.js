@@ -21,6 +21,9 @@ const STRINGS = {
     nobodyNear: 'Nobody visible near you right now.',
     nobodyHint: 'Ask a friend nearby to open Vibzi and tap Go visible.',
     needIds: 'Add at least one Instagram or Snapchat ID in My IDs first.',
+    addIdTitle: 'One quick thing 👋',
+    addIdBody: 'Add your Instagram ID so people near you can find you. Without an ID, people nearby can see you but have no way to connect.',
+    addIdBtn: 'Add ID', addIdLater: 'Later',
     locDenied: 'Location permission was denied. Allow location for this site in your browser settings, then tap Go visible again.',
     locUnavailable: 'Your phone could not get a location. Turn on GPS/location and try again.',
     locImprecise: 'Location is too imprecise right now. Move near a window or outdoors and try again.',
@@ -102,6 +105,9 @@ const STRINGS = {
     nobodyNear: 'Ippo aduthu aarum visible alla.',
     nobodyHint: 'Aduthulla friend-inodu Vibzi open cheythu Visible aaku tap cheyyan parayu.',
     needIds: 'Aadyam My IDs-il oru Instagram allenkil Snapchat ID add cheyyu.',
+    addIdTitle: 'Oru cheriya kaaryam 👋',
+    addIdBody: 'Aduthullavarkku ninne kandethan ninte Instagram ID add cheyyu. ID illenkil avarkku ninne kaanam, pakshe connect cheyyan vazhi illa.',
+    addIdBtn: 'ID add cheyyu', addIdLater: 'Pinneedu',
     locDenied: 'Location permission denied aayi. Browser settings-il ee site-inu location allow cheythu veendum try cheyyu.',
     locUnavailable: 'Phone-inu location kittiyilla. GPS/location on aakki veendum try cheyyu.',
     locImprecise: 'Location ippo valare imprecise aanu. Purathu poyi veendum try cheyyu.',
@@ -281,6 +287,10 @@ function applyLanguage() {
   $('goVisibleBtn').textContent = t().goVisible;
   $('hideBtn').textContent = t().hideMe;
   $('inviteBtn').textContent = t().invite;
+  $('addIdTitle').textContent = t().addIdTitle;
+  $('addIdBody').textContent = t().addIdBody;
+  $('addIdBtn').textContent = t().addIdBtn;
+  $('addIdLaterBtn').textContent = t().addIdLater;
   $('deleteAccountBtn').textContent = t().deleteAccount;
   $('recordVoiceBtn').textContent = mediaRecorder?.state === 'recording' ? t().voiceStop : t().voiceRecord;
   $('playVoiceBtn').textContent = t().voicePlay;
@@ -631,8 +641,31 @@ function getPosition() {
   });
 }
 
-async function goVisible() {
-  if (!me.handles?.length) { $('radarStatus').textContent = t().needIds; return; }
+function goVisible() {
+  // No handles yet? Friendly nudge first — but never block: "Later"
+  // continues straight to going visible.
+  if (!me.handles?.length) { $('addIdSheet').hidden = false; return; }
+  startVisible();
+}
+$('addIdBtn').onclick = () => {
+  $('addIdSheet').hidden = true;
+  showSection('myids');
+  let input = $('handlesEditor').querySelector('[data-platform="instagram"] input');
+  if (!input) {
+    $('handlesEditor').appendChild(handleRow('instagram'));
+    input = $('handlesEditor').querySelector('[data-platform="instagram"] input');
+  }
+  setTimeout(() => {
+    input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input.focus({ preventScroll: true });
+  }, 60);
+};
+$('addIdLaterBtn').onclick = () => {
+  $('addIdSheet').hidden = true;
+  startVisible();
+};
+
+async function startVisible() {
   try {
     const pos = await getPosition();
     const vis = await api('/api/visible', {

@@ -166,6 +166,13 @@ main { padding: 4px 16px 96px; max-width: 560px; margin: 0 auto; }
 .open-btn.snapchat { background: #e6c200; color: #22301f; }
 .radar-dot, .person-card { cursor: pointer; }
 
+/* Add-ID nudge sheet */
+.add-id-sheet { padding-bottom: calc(34px + env(safe-area-inset-bottom)); }
+.add-id-icon { font-size: 44px; line-height: 1; }
+.add-id-body { color: var(--muted); line-height: 1.6; margin: 10px 4px 6px; font-size: 16px; }
+.add-id-sheet .primary-btn { background: var(--orange); }
+.add-id-sheet .primary-btn:active { background: #c94a24; }
+
 /* Chat */
 .bottom-nav button { position: relative; }
 .nav-badge { position: absolute; top: 4px; right: calc(50% - 26px); background: var(--orange); color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; font-weight: bold; }
