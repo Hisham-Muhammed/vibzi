@@ -82,6 +82,10 @@ async function load() {
     `<td>${r.visits}</td><td>${r.uniques}</td><td>${r.signups}</td><td>${r.visible}</td><td>${r.messages}</td></tr>`
   ).join('');
   $('content').innerHTML = `
+    <div class="cards">
+      ${card(d.visible_now ?? 0, '🟢 Visible now', true)}
+      ${card(d.registered, 'Registered users')}
+    </div>
     <h2>Today (${t.date})</h2>
     <div class="cards">
       ${card(t.visits, 'Page visits', true)}
@@ -117,6 +121,7 @@ async function load() {
     "Went visible" counts each time someone taps Go visible (not the heartbeat).</p>`;
 }
 load();
+setInterval(load, 30000); // auto-refresh every 30s (live Visible now count)
 </script>
 </body>
 </html>

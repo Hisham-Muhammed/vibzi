@@ -405,6 +405,7 @@ async function getStats() {
     messages: t.messages + r.messages,
   }), { visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
   const all = await store.allUsers();
+  const visibleNow = all.filter(u => u.visible_until && u.visible_until > Date.now()).length;
   // Admin-only registered-users list: name + self-declared handles/campus
   // only. Never email, google_sub or location.
   const users = all
@@ -420,7 +421,7 @@ async function getStats() {
       last_visible: u.last_visible_date || null,
     }));
   return { today: clean[clean.length - 1], days: clean, totals,
-           registered: all.length, users };
+           registered: all.length, visible_now: visibleNow, users };
 }
 
 // ---------- helpers ----------
