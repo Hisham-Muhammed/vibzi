@@ -1206,7 +1206,7 @@ async function refreshBlocked() {
   function updateMail() {
     const typed = input.value.trim();
     const body = typed ? `Please add my college to Vibzi:\n\n${typed}` : 'Please add my college to Vibzi:';
-    mail.href = 'mailto:hisham7muhammed@gmail.com?subject=' +
+    mail.href = 'mailto:vibzi2025@gmail.com?subject=' +
       encodeURIComponent('Vibzi: Add my college') + '&body=' + encodeURIComponent(body);
   }
   function hide() { box.hidden = true; box.innerHTML = ''; }
