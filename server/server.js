@@ -439,7 +439,9 @@ function distanceBucket(m) {
   if (m < 1000) return '500 m - 1 km away';
   if (m < 2000) return '1-2 km away';
   if (m < 5000) return '2-5 km away';
-  return '5-10 km away';
+  if (m < 10000) return '5-10 km away';
+  if (m < 25000) return '10-25 km away';
+  return '25-50 km away';
 }
 // Rough bearing sector for radar placement (8 sectors, no exact position).
 function bearingSector(aLat, aLng, bLat, bLng) {
@@ -700,7 +702,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/nearby') {
       const user = await requireUser(req, res); if (!user) return;
-      const radius = [250, 500, 1000, 2000, 5000, 10000].includes(Number(url.searchParams.get('radius')))
+      const radius = [250, 500, 1000, 2000, 5000, 10000, 25000, 50000].includes(Number(url.searchParams.get('radius')))
         ? Number(url.searchParams.get('radius')) : 500;
       // Mutual visibility: you only see people while you are visible too.
       if (!user.visible_until || user.visible_until <= Date.now() || user.lat == null) {
@@ -832,7 +834,7 @@ const server = http.createServer(async (req, res) => {
           const { radius } = await readBody(req);
           // Wave always requires both visible now and within radius,
           // even if a conversation already exists.
-          const r = [250, 500, 1000, 2000, 5000, 10000].includes(Number(radius)) ? Number(radius) : 500;
+          const r = [250, 500, 1000, 2000, 5000, 10000, 25000, 50000].includes(Number(radius)) ? Number(radius) : 500;
           const now = Date.now();
           const bothVisible = user.visible_until > now && peer.visible_until > now &&
             user.lat != null && peer.lat != null;
@@ -892,7 +894,7 @@ const server = http.createServer(async (req, res) => {
           // Existing conversations can continue even if someone hid.
           const existing = await store.messagesBetween(user.google_sub, peer.google_sub);
           if (!existing.length) {
-            const r = [250, 500, 1000, 2000, 5000, 10000].includes(Number(radius)) ? Number(radius) : 500;
+            const r = [250, 500, 1000, 2000, 5000, 10000, 25000, 50000].includes(Number(radius)) ? Number(radius) : 500;
             const now = Date.now();
             const bothVisible = user.visible_until > now && peer.visible_until > now &&
               user.lat != null && peer.lat != null;
