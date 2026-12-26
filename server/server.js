@@ -286,6 +286,9 @@ function rowToUser(r) {
     lat: r.lat, lng: r.lng,
     visible_until: r.visible_until ? Date.parse(r.visible_until) : null,
     last_fix_at: r.last_fix_at ? Date.parse(r.last_fix_at) : null,
+    created_at: r.created_at
+      ? (typeof r.created_at === 'number' ? r.created_at : Date.parse(r.created_at))
+      : null,
   };
 }
 
@@ -401,8 +404,23 @@ async function getStats() {
     signups: t.signups + r.signups, visible: t.visible + r.visible,
     messages: t.messages + r.messages,
   }), { visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
-  const registered = (await store.allUsers()).length;
-  return { today: clean[clean.length - 1], days: clean, totals, registered };
+  const all = await store.allUsers();
+  // Admin-only registered-users list: name + self-declared handles/campus
+  // only. Never email, google_sub or location.
+  const users = all
+    .slice()
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+    .slice(0, 200)
+    .map(u => ({
+      name: u.name || 'Vibzi user',
+      instagram_ids: (u.handles || []).filter(h => h.platform === 'instagram').map(h => h.value),
+      snapchat_ids: (u.handles || []).filter(h => h.platform === 'snapchat').map(h => h.value),
+      campus: u.campus || null,
+      joined: u.created_at ? new Date(u.created_at).toISOString() : null,
+      last_visible: u.last_visible_date || null,
+    }));
+  return { today: clean[clean.length - 1], days: clean, totals,
+           registered: all.length, users };
 }
 
 // ---------- helpers ----------
