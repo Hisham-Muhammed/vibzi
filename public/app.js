@@ -87,6 +87,7 @@ const STRINGS = {
     voiceDenied: 'Microphone permission was denied.',
     voiceTooLarge: 'That voice note is too large. Try a shorter one.',
     streakDays: n => `🔥 ${n}-day streak`,
+    noticeBanner: 'Our Instagram DMs are temporarily restricted. For queries, email',
   },
   ml: {
     tagline: 'Aduthulla aalukalude Insta & Snap IDs kaanu.',
@@ -172,6 +173,7 @@ const STRINGS = {
     voiceDenied: 'Microphone permission denied aayi.',
     voiceTooLarge: 'Aa voice note valare valuthaanu. Cheruthu try cheyyu.',
     streakDays: n => `🔥 ${n} divasam streak`,
+    noticeBanner: 'Njangalude Instagram DM ippo temporarily restricted aanu. Doubt undenkil mail cheyyu:',
   },
 };
 
@@ -268,6 +270,23 @@ function greetingWord() {
   return h < 5 ? t().night : h < 12 ? t().morning : h < 17 ? t().afternoon : h < 20 ? t().evening : t().night;
 }
 
+/* ---------- site notice banner (Instagram DM restriction) ---------- */
+const NOTICE_KEY = 'vibzi-notice-dm-restricted-dismissed';
+function renderNotice() {
+  const banner = $('noticeBanner');
+  if (!banner) return;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem(NOTICE_KEY) === '1'; } catch {}
+  banner.hidden = dismissed;
+  if (dismissed) return;
+  $('noticeText').innerHTML =
+    `${t().noticeBanner} <a href="mailto:vibzi2025@gmail.com">vibzi2025@gmail.com</a>`;
+}
+$('noticeDismiss').onclick = () => {
+  try { localStorage.setItem(NOTICE_KEY, '1'); } catch {}
+  $('noticeBanner').hidden = true;
+};
+
 /* ---------- language ---------- */
 function renderLangToggles() {
   for (const id of ['langToggleLogin', 'langToggleApp']) {
@@ -299,6 +318,7 @@ function applyLanguage() {
   $('deleteVoiceBtn').textContent = t().voiceDelete;
   $('statusInput').placeholder = t().statusPlaceholder;
   $('campusInput').placeholder = t().campusPlaceholder;
+  renderNotice();
   renderLangToggles();
   if (me) { renderHeader(); renderRadarStatus(); }
 }

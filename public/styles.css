@@ -37,6 +37,23 @@ button { font-family: inherit; cursor: pointer; }
 .error { color: var(--orange); margin-top: 10px; font-size: 14px; }
 .saved { color: var(--green-soft); margin-top: 10px; font-size: 14px; }
 
+/* Site notice banner */
+.notice-banner {
+  display: flex; align-items: center; gap: 10px;
+  max-width: 560px; margin: 12px auto 0; width: calc(100% - 32px);
+  background: var(--paper); border: 1px solid var(--border);
+  border-left: 4px solid var(--orange); border-radius: 14px;
+  padding: 10px 8px 10px 14px; box-shadow: 0 4px 16px rgba(20, 83, 45, .10);
+}
+.notice-icon { font-size: 18px; flex: none; }
+.notice-text { flex: 1; font-size: 14px; line-height: 1.45; color: var(--ink); }
+.notice-text a { color: var(--orange); font-weight: bold; word-break: break-all; }
+.notice-dismiss {
+  flex: none; border: none; background: none; color: var(--muted);
+  font-size: 24px; line-height: 1; padding: 4px 8px;
+}
+body:has(.notice-banner:not([hidden])) .login-page { min-height: calc(100dvh - 84px); }
+
 /* Language toggle */
 .lang-toggle { display: flex; gap: 4px; }
 #langToggleLogin { position: absolute; top: 14px; right: 14px; }
