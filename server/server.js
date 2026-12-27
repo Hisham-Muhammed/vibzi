@@ -678,25 +678,30 @@ async function sendPushToUser(sub, payloadObj) {
     } catch { /* push service unreachable — in-app unread still works */ }
   }));
 }
-// New-nearby push: when someone becomes live, tell people within 5 km
-// who were active in the last 24h. Max 1/hour/recipient, 20 recipients.
+// New-nearby push: when someone becomes live, tell ALL registered
+// users within 10 km (by last known location) who enabled push alerts,
+// regardless of when they were last active. Only users with a push
+// subscription actually receive it. Max 1/hour/recipient, nearest 50.
+// No name or location is included in the notification.
 const nearbyPushLog = new Map(); // recipient sub -> last push ts
 async function notifyNearbyOfArrival(user) {
   if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || user.lat == null) return;
   const now = Date.now();
   let blocks = [];
   try { blocks = await store.blocksFor(user.google_sub); } catch { /* ignore */ }
-  const targets = (await store.recentlyActive(now - RECENT_MS))
+  const targets = (await store.allUsers())
     .filter(o => o.google_sub !== user.google_sub && o.lat != null &&
-      visibleFlagOn(o, now) &&
       !isBlockedPair(blocks, user.google_sub, o.google_sub) &&
-      haversineM(user.lat, user.lng, o.lat, o.lng) <= 5000 &&
       now - (nearbyPushLog.get(o.google_sub) || 0) > 3600000)
-    .slice(0, 20);
+    .map(o => ({ o, dist: haversineM(user.lat, user.lng, o.lat, o.lng) }))
+    .filter(({ dist }) => dist <= 10000)
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 50)
+    .map(({ o }) => o);
   for (const o of targets) {
     nearbyPushLog.set(o.google_sub, now);
     sendPushToUser(o.google_sub, {
-      title: 'Vibzi', body: 'Someone new is near you 👋 Open Vibzi to see who.', url: '/',
+      title: 'Vibzi', body: 'Someone near you is on Vibzi 👋 Open to see who', url: '/',
     }).catch(() => {});
   }
 }
@@ -921,7 +926,21 @@ const server = http.createServer(async (req, res) => {
         ? Number(url.searchParams.get('radius')) : 500;
       // Mutual visibility: you only see people while you are visible too.
       if (!user.visible_until || user.visible_until <= Date.now() || user.lat == null) {
-        return sendJson(res, 200, { visible: false, people: [], recent: [] });
+        // Count-only teaser (no names/locations): how many people were
+        // recently active within 10 km of their last known location.
+        let nearbyRecentCount = 0;
+        if (user.lat != null) {
+          let teaserBlocks = [];
+          try { teaserBlocks = await store.blocksFor(user.google_sub); } catch { /* ignore */ }
+          const nowMs = Date.now();
+          nearbyRecentCount = (await store.recentlyActive(nowMs - RECENT_MS))
+            .filter(o => o.google_sub !== user.google_sub && o.lat != null &&
+              visibleFlagOn(o, nowMs) &&
+              !isBlockedPair(teaserBlocks, user.google_sub, o.google_sub) &&
+              haversineM(user.lat, user.lng, o.lat, o.lng) <= 10000).length;
+        }
+        return sendJson(res, 200, { visible: false, people: [], recent: [],
+          nearby_recent_count: nearbyRecentCount });
       }
       let blocks = [];
       try { blocks = await store.blocksFor(user.google_sub); }

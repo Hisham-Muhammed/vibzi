@@ -98,6 +98,7 @@ const STRINGS = {
     notifBody: 'Turn on alerts for waves, messages and people near you — even when Vibzi is closed. On iPhone, first Add to Home Screen, then turn on alerts inside the app.',
     notifEnable: 'Turn on alerts', notifLater: 'Later',
     notifOn: 'Alerts on 🔔',
+    nearbyTeaser: n => `👋 ${n} ${n === 1 ? 'person was' : 'people were'} near you recently — Go visible to connect`,
   },
   ml: {
     tagline: 'Aduthulla aalukalude Insta & Snap IDs kaanu.',
@@ -194,13 +195,16 @@ const STRINGS = {
     notifBody: 'Wave, message, aduthu puthiya aal — Vibzi close cheythittum alerts varum. iPhone aanenkil aadyam Add to Home Screen cheythu, app-inu ullil ninnu alerts on aakku.',
     notifEnable: 'Alerts on aakku', notifLater: 'Pinneedu',
     notifOn: 'Alerts on aayi 🔔',
+    nearbyTeaser: n => `👋 Aduthu recently ${n} peru undaayirunnu — connect cheyyan Visible aaku`,
   },
 };
 
 let lang = localStorage.getItem('vibzi-lang') || 'en';
 let me = null;            // {name, photo_url, handles}
 let visible = false;
-let radius = 500;
+const RADIUS_CHOICES = [250, 500, 1000, 2000, 5000, 10000, 25000, 50000];
+let radius = RADIUS_CHOICES.includes(Number(localStorage.getItem('vibzi-radius')))
+  ? Number(localStorage.getItem('vibzi-radius')) : 5000; // default 5 km
 let genderFilter = 'all'; // 'all' | 'female' | 'male' (client-side filter)
 let campusOnly = false;   // show only people whose campus matches mine
 let friendsOnly = false;  // show only people I've chatted/waved with
@@ -390,6 +394,25 @@ async function boot() {
   }
 }
 
+function syncRadiusButtons() {
+  $('radiusRow').querySelectorAll('button').forEach(x =>
+    x.classList.toggle('active', Number(x.dataset.radius) === radius));
+}
+// Once a day: if people were recently active near their last known
+// location but they are not visible, nudge them to Go visible.
+async function maybeNearbyTeaser() {
+  try {
+    const today = new Date().toLocaleDateString('en-CA');
+    if (localStorage.getItem('vibzi-nearby-teaser-date') === today) return;
+    const data = await api('/api/nearby?radius=10000');
+    const n = data.nearby_recent_count || 0;
+    if (n > 0 && !visible) {
+      localStorage.setItem('vibzi-nearby-teaser-date', today);
+      showToast(t().nearbyTeaser(n));
+    }
+  } catch { /* teaser is best-effort */ }
+}
+
 function enterApp(user) {
   me = user;
   $('loginPage').hidden = true;
@@ -397,7 +420,8 @@ function enterApp(user) {
   renderHeader();
   renderProfileEditor();
   renderRadarStatus();
-  if (visible) { startLoops(); refreshNearby(); }
+  syncRadiusButtons();
+  if (visible) { startLoops(); refreshNearby(); } else maybeNearbyTeaser();
   refreshChatBadge();
   refreshFriendTokens();
   registerServiceWorker().then(() => {
@@ -894,6 +918,7 @@ $('hideBtn').onclick = async () => {
 $('radiusRow').querySelectorAll('button').forEach(b => {
   b.onclick = () => {
     radius = Number(b.dataset.radius);
+    try { localStorage.setItem('vibzi-radius', String(radius)); } catch {}
     seenPeople = null;
     $('radiusRow').querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
     refreshNearby();
