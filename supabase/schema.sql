@@ -139,3 +139,17 @@ end;
 $$;
 revoke all on function public.vibzi_bump_stat(date, text) from public, anon, authenticated;
 grant execute on function public.vibzi_bump_stat(date, text) to service_role;
+
+-- Web Push subscriptions (waves/messages/new-nearby alerts).
+create table if not exists public.vibzi_push_subs (
+  id bigint generated always as identity primary key,
+  google_sub text not null,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists vibzi_push_subs_user_idx
+  on public.vibzi_push_subs (google_sub);
+alter table public.vibzi_push_subs enable row level security;
+grant select, insert, update, delete on public.vibzi_push_subs to service_role;

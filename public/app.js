@@ -17,7 +17,7 @@ const STRINGS = {
     save: 'Save', saved: 'Saved ✓', logout: 'Log out',
     goVisible: 'Go visible', hideMe: 'Hide me',
     radarOff: 'Radar is off. Tap Go visible to see people near you.',
-    radarOn: 'You are visible. People within range can see your IDs.',
+    radarOn: 'You are visible and will stay visible until you tap Hide me. People within range can see your IDs.',
     nobodyNear: 'Nobody visible near you right now.',
     nobodyHint: 'Ask a friend nearby to open Vibzi and tap Go visible.',
     needIds: 'Add at least one Instagram or Snapchat ID in My IDs first.',
@@ -43,7 +43,7 @@ const STRINGS = {
     block: 'Block', unblock: 'Unblock', blockedTitle: 'Blocked', blockedNote: 'Blocked. You cannot message each other.',
     noChats: 'No chats yet. Tap a person on the radar and say hi!',
     msgPlaceholder: 'Type a message…',
-    chatNotNearby: 'They are no longer visible nearby, so a new chat cannot start now.',
+    chatNotNearby: 'They have not been active near you in the last 24 hours, so a new chat cannot start now.',
     chatRateLimited: 'Too many messages — wait a minute.',
     chatNotSetUp: 'Chat is not set up on the server yet.',
     chatFailed: 'Message could not be sent. Try again.',
@@ -88,6 +88,16 @@ const STRINGS = {
     voiceTooLarge: 'That voice note is too large. Try a shorter one.',
     streakDays: n => `🔥 ${n}-day streak`,
     noticeBanner: 'Our Instagram DMs are temporarily restricted. For queries, email',
+    recentTitle: 'Recently active near you',
+    recentNote: 'They were here in the last 24 hours. Wave or message them — they will see it when they open Vibzi.',
+    activeAgo: b => ({ 'under-1h': 'Active under 1 hour ago', '1-3h': 'Active 1-3 hours ago',
+      '3-6h': 'Active 3-6 hours ago', '6-12h': 'Active 6-12 hours ago',
+      '12-24h': 'Active 12-24 hours ago' }[b] || 'Recently active'),
+    liveNow: 'Visible now',
+    notifTitle: 'Get alerts 🔔',
+    notifBody: 'Turn on alerts for waves, messages and people near you — even when Vibzi is closed. On iPhone, first Add to Home Screen, then turn on alerts inside the app.',
+    notifEnable: 'Turn on alerts', notifLater: 'Later',
+    notifOn: 'Alerts on 🔔',
   },
   ml: {
     tagline: 'Aduthulla aalukalude Insta & Snap IDs kaanu.',
@@ -103,7 +113,7 @@ const STRINGS = {
     save: 'Save cheyyu', saved: 'Save aayi ✓', logout: 'Log out',
     goVisible: 'Visible aaku', hideMe: 'Enne hide cheyyu',
     radarOff: 'Radar off aanu. Aduthullavare kaanan Visible aaku tap cheyyu.',
-    radarOn: 'Nee visible aanu. Aduthullavarkku ninte IDs kaanam.',
+    radarOn: 'Nee visible aanu, Hide tap cheyyunnathu vare visible aayirikkum. Aduthullavarkku ninte IDs kaanam.',
     nobodyNear: 'Ippo aduthu aarum visible alla.',
     nobodyHint: 'Aduthulla friend-inodu Vibzi open cheythu Visible aaku tap cheyyan parayu.',
     needIds: 'Aadyam My IDs-il oru Instagram allenkil Snapchat ID add cheyyu.',
@@ -129,7 +139,7 @@ const STRINGS = {
     block: 'Block', unblock: 'Unblock', blockedTitle: 'Blocked', blockedNote: 'Block cheythu. Ini message ayakkan pattilla.',
     noChats: 'Chats onnum illa. Radar-il oru aale tap cheythu hi parayu!',
     msgPlaceholder: 'Message type cheyyu…',
-    chatNotNearby: 'Avar ippo aduthu visible alla, puthiya chat thudangan pattilla.',
+    chatNotNearby: 'Avar kazhinja 24 hour-il aduthu active aayittilla, puthiya chat thudangan pattilla.',
     chatRateLimited: 'Valare kooduthal messages — oru minute wait cheyyu.',
     chatNotSetUp: 'Server-il chat setup aayittilla.',
     chatFailed: 'Message ayakkan pattiyilla. Veendum try cheyyu.',
@@ -174,6 +184,16 @@ const STRINGS = {
     voiceTooLarge: 'Aa voice note valare valuthaanu. Cheruthu try cheyyu.',
     streakDays: n => `🔥 ${n} divasam streak`,
     noticeBanner: 'Njangalude Instagram DM ippo temporarily restricted aanu. Doubt undenkil mail cheyyu:',
+    recentTitle: 'Aduthu recently active aayavar',
+    recentNote: 'Avar kazhinja 24 hour-il ivide undaayirunnu. Wave allenkil message ayakk — avar Vibzi open cheyyumbol kaanum.',
+    activeAgo: b => ({ 'under-1h': '1 hour-inu ullil active aayirunnu', '1-3h': '1-3 hours munne active aayirunnu',
+      '3-6h': '3-6 hours munne active aayirunnu', '6-12h': '6-12 hours munne active aayirunnu',
+      '12-24h': '12-24 hours munne active aayirunnu' }[b] || 'Recently active aayirunnu'),
+    liveNow: 'Ippo visible aanu',
+    notifTitle: 'Alerts on aakku 🔔',
+    notifBody: 'Wave, message, aduthu puthiya aal — Vibzi close cheythittum alerts varum. iPhone aanenkil aadyam Add to Home Screen cheythu, app-inu ullil ninnu alerts on aakku.',
+    notifEnable: 'Alerts on aakku', notifLater: 'Pinneedu',
+    notifOn: 'Alerts on aayi 🔔',
   },
 };
 
@@ -312,6 +332,10 @@ function applyLanguage() {
   $('addIdBody').textContent = t().addIdBody;
   $('addIdBtn').textContent = t().addIdBtn;
   $('addIdLaterBtn').textContent = t().addIdLater;
+  $('notifTitle').textContent = t().notifTitle;
+  $('notifBody').textContent = t().notifBody;
+  $('notifEnableBtn').textContent = t().notifEnable;
+  $('notifLaterBtn').textContent = t().notifLater;
   $('deleteAccountBtn').textContent = t().deleteAccount;
   $('recordVoiceBtn').textContent = mediaRecorder?.state === 'recording' ? t().voiceStop : t().voiceRecord;
   $('playVoiceBtn').textContent = t().voicePlay;
@@ -376,6 +400,11 @@ function enterApp(user) {
   if (visible) { startLoops(); refreshNearby(); }
   refreshChatBadge();
   refreshFriendTokens();
+  registerServiceWorker().then(() => {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      ensurePushSubscription();
+    }
+  });
   clearInterval(chatPollTimer);
   chatPollTimer = setInterval(() => {
     refreshChatBadge();
@@ -696,6 +725,77 @@ async function inviteFriends() {
 }
 $('inviteBtn').onclick = inviteFriends;
 
+/* ---------- browser notifications (app-open alerts only) ---------- */
+const NOTIF_DISMISS_KEY = 'vibzi-notif-dismissed-at';
+function maybePromptNotifications() {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  try {
+    const dismissedAt = Number(localStorage.getItem(NOTIF_DISMISS_KEY) || 0);
+    if (Date.now() - dismissedAt < 7 * 24 * 3600000) return; // ask again after a week
+  } catch { /* ignore */ }
+  $('notifSheet').hidden = false;
+}
+$('notifEnableBtn').onclick = async () => {
+  $('notifSheet').hidden = true;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      await ensurePushSubscription();
+      showToast(t().notifOn);
+    } else localStorage.setItem(NOTIF_DISMISS_KEY, String(Date.now()));
+  } catch { /* unsupported — in-app toast still works */ }
+};
+/* Real Web Push: service worker + VAPID subscription saved server-side,
+   so waves/messages/new-nearby arrive even when the app is closed.
+   iOS: only works after Add to Home Screen (installed PWA). */
+let swRegistration = null;
+async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return null;
+  try {
+    swRegistration = await navigator.serviceWorker.register('/sw.js');
+    return swRegistration;
+  } catch { return null; }
+}
+function urlBase64ToUint8Array(base64) {
+  const padding = '='.repeat((4 - base64.length % 4) % 4);
+  const raw = atob((base64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+async function ensurePushSubscription() {
+  if (!('PushManager' in window) || Notification.permission !== 'granted') return;
+  const reg = swRegistration || await registerServiceWorker();
+  if (!reg) return;
+  try {
+    const { vapidPublicKey } = await api('/api/config');
+    if (!vapidPublicKey) return; // push not configured on server yet
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      });
+    }
+    await api('/api/push/subscribe', {
+      method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }),
+    });
+  } catch { /* push table may not exist yet; app-open alerts still work */ }
+}
+$('notifLaterBtn').onclick = () => {
+  $('notifSheet').hidden = true;
+  try { localStorage.setItem(NOTIF_DISMISS_KEY, String(Date.now())); } catch {}
+};
+$('notifSheet').addEventListener('click', e => {
+  if (e.target === $('notifSheet')) $('notifLaterBtn').onclick();
+});
+function fireNotification(title, body) {
+  // App-open alert; closed-app alerts arrive via Web Push (sw.js).
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const n = new Notification(title, { body, icon: '/logo.svg', tag: 'vibzi-nearby' });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch { /* ignore */ }
+}
+
 /* ---------- radar / visibility ---------- */
 function renderRadarStatus() {
   $('radarStatus').textContent = visible ? t().radarOn : t().radarOff;
@@ -751,6 +851,7 @@ async function startVisible() {
     renderRadarStatus();
     startLoops();
     refreshNearby();
+    maybePromptNotifications();
   } catch (err) {
     $('radarStatus').textContent =
       err.code === 1 ? t().locDenied :
@@ -760,19 +861,21 @@ async function startVisible() {
   }
 }
 
+async function heartbeat() {
+  if (!visible) return;
+  try {
+    const pos = await getPosition();
+    await api('/api/visible', {
+      method: 'POST',
+      body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
+    });
+  } catch { /* keep last fix; stale after 30 min until next open */ }
+}
 function startLoops() {
   stopLoops();
-  // Heartbeat keeps you visible (server auto-hides 5 min after last fix).
-  heartbeatTimer = setInterval(async () => {
-    if (!visible) return;
-    try {
-      const pos = await getPosition();
-      await api('/api/visible', {
-        method: 'POST',
-        body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
-      });
-    } catch { /* keep last fix; server expiry handles the rest */ }
-  }, 60000);
+  // Stay visible until Hide: heartbeat only refreshes location/freshness.
+  heartbeat();
+  heartbeatTimer = setInterval(heartbeat, 60000);
   pollTimer = setInterval(refreshNearby, 20000);
 }
 function stopLoops() {
@@ -786,7 +889,7 @@ $('hideBtn').onclick = async () => {
   seenPeople = null;
   stopLoops();
   renderRadarStatus();
-  renderPeople([]);
+  renderPeople([], []);
 };
 $('radiusRow').querySelectorAll('button').forEach(b => {
   b.onclick = () => {
@@ -831,7 +934,7 @@ document.querySelectorAll('[data-friends-toggle]').forEach(b => {
 });
 
 async function refreshNearby() {
-  if (!visible) { renderPeople([]); return; }
+  if (!visible) { renderPeople([], []); return; }
   try {
     const data = await api(`/api/nearby?radius=${radius}`);
     if (!data.visible) { visible = false; stopLoops(); renderRadarStatus(); }
@@ -840,55 +943,77 @@ async function refreshNearby() {
       const tokens = new Set(people.map(p => p.chat));
       if (seenPeople && people.some(p => !seenPeople.has(p.chat))) {
         showToast(t().newPerson);
+        fireNotification(t().newPerson, t().nearbyTitle);
         try { navigator.vibrate?.([80, 40, 80]); } catch { /* ignore */ }
         beep();
       }
       seenPeople = tokens;
     }
-    renderPeople(people);
+    renderPeople(people, data.recent || []);
   } catch { /* transient; next poll retries */ }
 }
 
-let lastPeople = [];    // currently shown (after gender filter)
-let lastPeopleAll = []; // full nearby response, for re-filtering
-function renderPeople(people) {
-  lastPeopleAll = people;
-  const countEl = $('nearbyCount');
-  countEl.hidden = !visible;
-  countEl.textContent = t().nearbyCount(people.length); // unfiltered count
+let lastPeople = [];    // currently shown live+recent (after filters), for sheet/voice
+let lastPeopleAll = []; // full live response, for re-filtering
+let lastRecentAll = []; // full recently-active response
+function applyPeopleFilters(list) {
+  let out = list;
   // People who didn't set gender show only under All.
-  if (genderFilter !== 'all') people = people.filter(p => p.gender === genderFilter);
-  if (friendsOnly) people = people.filter(p => friendTokens.has(p.chat));
+  if (genderFilter !== 'all') out = out.filter(p => p.gender === genderFilter);
+  if (friendsOnly) out = out.filter(p => friendTokens.has(p.chat));
   if (campusOnly && me?.campus) {
     const mine = me.campus.trim().toLowerCase();
-    people = people.filter(p => (p.campus || '').trim().toLowerCase() === mine);
+    out = out.filter(p => (p.campus || '').trim().toLowerCase() === mine);
   }
-  lastPeople = people;
-  // Radar dots: schematic ring + 8-sector bearing, photo on the dot.
-  $('radarDots').innerHTML = people.map(p => {
-    const angle = (p.sector * 45 - 90) * Math.PI / 180;
-    const r = [0, 20, 34, 46][p.ring]; // % from centre
-    const x = 50 + r * Math.cos(angle), y = 50 + r * Math.sin(angle);
-    return `<img class="radar-dot" data-person="${people.indexOf(p)}" src="${p.photo_url || '/logo.svg'}" alt=""
-      title="${escapeHtml(p.name)} · ${p.distance}" style="left:${x}%;top:${y}%">`;
-  }).join('');
-  // Nearby cards.
-  $('nearbyList').innerHTML = people.length ? people.map(p => `
-    <div class="person-card" data-person="${people.indexOf(p)}">
+  return out;
+}
+function personCard(p, idx) {
+  return `
+    <div class="person-card${p.recently_active ? ' recent-card' : ''}" data-person="${idx}">
       <img class="person-photo" src="${p.photo_url || '/logo.svg'}" alt="">
       <div>
         <div class="person-name">${escapeHtml(p.name)}${completeBadge(p)}${streakBadge(p)}</div>
-        <div class="person-dist">${p.distance}</div>
-        ${p.voice_status ? `<button class="handle-chip voice-play-chip" data-voice="${people.indexOf(p)}">${t().voicePlay}</button>` : ''}
+        <div class="person-dist">${p.recently_active
+          ? `🕐 ${t().activeAgo(p.active_ago)} · ${p.distance}`
+          : `🟢 ${t().liveNow} · ${p.distance}`}</div>
+        ${p.voice_status ? `<button class="handle-chip voice-play-chip" data-voice="${idx}">${t().voicePlay}</button>` : ''}
         ${p.status ? `<div class="person-status">${escapeHtml(p.status)}</div>` : ''}
         ${p.campus ? `<div class="person-campus">🎓 ${escapeHtml(p.campus)}</div>` : ''}
         ${p.handles.map(h => handleChip(h)).join('')}
       </div>
-    </div>`).join('')
-    : `<div class="empty-note">${!visible ? t().radarOff
-        : lastPeopleAll.length ? t().nobodyFilter
+    </div>`;
+}
+function renderPeople(people, recent = lastRecentAll) {
+  lastPeopleAll = people;
+  lastRecentAll = recent;
+  const countEl = $('nearbyCount');
+  countEl.hidden = !visible;
+  countEl.textContent = t().nearbyCount(people.length); // live, unfiltered
+  const live = applyPeopleFilters(people);
+  const recentFiltered = applyPeopleFilters(recent);
+  lastPeople = [...live, ...recentFiltered];
+  // Radar dots: live people only (recent locations are stale).
+  $('radarDots').innerHTML = live.map(p => {
+    const angle = (p.sector * 45 - 90) * Math.PI / 180;
+    const r = [0, 20, 34, 46][p.ring]; // % from centre
+    const x = 50 + r * Math.cos(angle), y = 50 + r * Math.sin(angle);
+    return `<img class="radar-dot" data-person="${live.indexOf(p)}" src="${p.photo_url || '/logo.svg'}" alt=""
+      title="${escapeHtml(p.name)} · ${p.distance}" style="left:${x}%;top:${y}%">`;
+  }).join('');
+  // Nearby cards: live first, then recently active (async connect).
+  let html = live.map((p, i) => personCard(p, i)).join('');
+  if (visible && recentFiltered.length) {
+    html += `<h3 class="serif section-title recent-title">${t().recentTitle}</h3>
+      <p class="recent-note">${t().recentNote}</p>` +
+      recentFiltered.map((p, i) => personCard(p, live.length + i)).join('');
+  }
+  if (!html) {
+    html = `<div class="empty-note">${!visible ? t().radarOff
+        : (lastPeopleAll.length || lastRecentAll.length) ? t().nobodyFilter
         : t().nobodyNear + '<br>' + t().nobodyHint +
           `<br><button class="ghost-btn invite-empty" data-invite>${t().invite}</button>`}</div>`;
+  }
+  $('nearbyList').innerHTML = html;
 }
 
 function handleChip(h) {
@@ -901,7 +1026,9 @@ function handleChip(h) {
 function openPersonSheet(p) {
   $('sheetPhoto').src = p.photo_url || '/logo.svg';
   $('sheetName').innerHTML = escapeHtml(p.name) + completeBadge(p) + streakBadge(p);
-  $('sheetDist').textContent = p.distance;
+  $('sheetDist').textContent = p.recently_active
+    ? `🕐 ${t().activeAgo(p.active_ago)} · ${p.distance}`
+    : `🟢 ${t().liveNow} · ${p.distance}`;
   $('sheetHandles').innerHTML = (p.handles || []).map(h => {
     const url = h.platform === 'instagram'
       ? `https://instagram.com/${h.value}` : `https://www.snapchat.com/add/${h.value}`;

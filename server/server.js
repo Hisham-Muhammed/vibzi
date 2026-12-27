@@ -17,15 +17,23 @@ const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const USE_SUPABASE = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-const VISIBLE_MS = 5 * 60 * 1000; // auto-hide after 5 minutes
+// Stay visible until the user taps Hide me. visible_until is a far
+// future flag (renewed by heartbeat); freshness comes from last_fix_at:
+// fresh (<=30 min) = live, stale but within 24h = recently active.
+const VISIBLE_FLAG_MS = 365 * 24 * 3600000;
+const STALE_MS = 30 * 60 * 1000;
 const MAX_SPEED_KMH = 300; // fake-location / teleport sanity cap
+const RECENT_MS = 24 * 3600000; // recently-active window for async connect
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:vibzi2025@gmail.com';
 
 if (!GOOGLE_CLIENT_ID) console.warn('[vibzi] GOOGLE_CLIENT_ID not set — Google login disabled until configured (see README).');
 if (!USE_SUPABASE) console.warn('[vibzi] Supabase not configured — using in-memory store (local dev only, data lost on restart).');
 if (SESSION_SECRET === 'dev-only-change-me') console.warn('[vibzi] SESSION_SECRET not set — set a long random value in production.');
 
 // ---------- storage layer ----------
-const mem = { users: new Map(), messages: [], blocks: [], reports: [], nextMsgId: 1, nextReportId: 1,
+const mem = { users: new Map(), messages: [], blocks: [], reports: [], pushSubs: [], nextMsgId: 1, nextReportId: 1,
               stats: new Map(), visitors: new Set() }; // local-dev store
 
 async function sb(pathname, options = {}) {
@@ -82,6 +90,14 @@ const store = {
       return [...mem.users.values()].filter(u => u.visible_until && u.visible_until > Date.now());
     }
     const rows = await sb(`vibzi_users?visible_until=gt.${encodeURIComponent(now)}&select=*`);
+    return rows.map(rowToUser);
+  },
+  async recentlyActive(sinceMs) {
+    if (!USE_SUPABASE) {
+      return [...mem.users.values()].filter(u => lastActiveAt(u) > sinceMs);
+    }
+    const since = new Date(sinceMs).toISOString();
+    const rows = await sb(`vibzi_users?last_fix_at=gt.${encodeURIComponent(since)}&select=*`);
     return rows.map(rowToUser);
   },
   async allUsers() {
@@ -184,6 +200,32 @@ const store = {
     });
     return rows[0];
   },
+  // --- web push subscriptions ---
+  async upsertPushSub(sub, endpoint, p256dh, auth) {
+    if (!USE_SUPABASE) {
+      const ex = mem.pushSubs.find(x => x.endpoint === endpoint);
+      if (ex) Object.assign(ex, { google_sub: sub, p256dh, auth });
+      else mem.pushSubs.push({ google_sub: sub, endpoint, p256dh, auth });
+      return;
+    }
+    await sb('vibzi_push_subs?on_conflict=endpoint', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify({ google_sub: sub, endpoint, p256dh, auth }),
+    });
+  },
+  async pushSubsFor(sub) {
+    if (!USE_SUPABASE) return mem.pushSubs.filter(x => x.google_sub === sub);
+    return sb(`vibzi_push_subs?google_sub=eq.${encodeURIComponent(sub)}&select=*`);
+  },
+  async deletePushSub(endpoint) {
+    if (!USE_SUPABASE) {
+      mem.pushSubs = mem.pushSubs.filter(x => x.endpoint !== endpoint);
+      return;
+    }
+    await sb(`vibzi_push_subs?endpoint=eq.${encodeURIComponent(endpoint)}`,
+      { method: 'DELETE' });
+  },
   // --- delete account: user row + their messages/blocks/reports-by-them ---
   async deleteAccount(sub) {
     if (!USE_SUPABASE) {
@@ -191,6 +233,7 @@ const store = {
       mem.messages = mem.messages.filter(m => m.sender_sub !== sub && m.recipient_sub !== sub);
       mem.blocks = mem.blocks.filter(b => b.blocker_sub !== sub && b.blocked_sub !== sub);
       mem.reports = mem.reports.filter(r => r.reporter_sub !== sub);
+      mem.pushSubs = mem.pushSubs.filter(x => x.google_sub !== sub);
       return;
     }
     const e = encodeURIComponent(sub);
@@ -203,6 +246,7 @@ const store = {
     await del(`vibzi_messages?or=(sender_sub.eq.${e},recipient_sub.eq.${e})`);
     await del(`vibzi_blocks?or=(blocker_sub.eq.${e},blocked_sub.eq.${e})`);
     await del(`vibzi_reports?reporter_sub=eq.${e}`);
+    await del(`vibzi_push_subs?google_sub=eq.${e}`);
     await sb(`vibzi_users?google_sub=eq.${e}`, { method: 'DELETE' });
   },
 };
@@ -241,7 +285,7 @@ function rateLimited(sub) {
 function recordSend(sub) {
   const arr = sendLog.get(sub) || []; arr.push(Date.now()); sendLog.set(sub, arr);
 }
-const chatNotSetUp = err => /vibzi_(messages|blocks|reports)/.test(err.message) &&
+const chatNotSetUp = err => /vibzi_(messages|blocks|reports|push_subs)/.test(err.message) &&
   /(404|PGRST205|does not exist|Could not find)/.test(err.message);
 
 // Optional profile columns added by later migrations.
@@ -405,7 +449,7 @@ async function getStats() {
     messages: t.messages + r.messages,
   }), { visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
   const all = await store.allUsers();
-  const visibleNow = all.filter(u => u.visible_until && u.visible_until > Date.now()).length;
+  const visibleNow = all.filter(u => isLive(u)).length;
   // Aggregate proximity insight from last known lat/lng (admin-only).
   // Only counts leave the server — never individual locations.
   const located = all.filter(u =>
@@ -466,6 +510,39 @@ async function getStats() {
 }
 
 // ---------- helpers ----------
+// Last time a user went visible (last_fix_at updates on every heartbeat).
+function lastActiveAt(u) {
+  return u?.last_fix_at || 0;
+}
+// Visible flag: on until Hide is tapped (visible_until far future).
+// Pre-stay-visible rows have visible_until = last fix + 5 min, so a
+// recently-expired flag still counts as "was visible" for 24h grace.
+const visibleFlagOn = (u, now = Date.now()) =>
+  Boolean(u && u.visible_until && u.visible_until > now - RECENT_MS);
+const isVisibleNow = (u, now = Date.now()) =>
+  Boolean(u && u.visible_until && u.visible_until > now);
+// Live = flag on + fresh fix. Stale flag-on users are recently active.
+const isLive = (u, now = Date.now()) =>
+  Boolean(u && u.visible_until && u.visible_until > now &&
+    now - lastActiveAt(u) <= STALE_MS);
+// Coarse "active ago" bucket only — never an exact timestamp.
+function activeAgoBucket(lastMs, now = Date.now()) {
+  const h = (now - lastMs) / 3600000;
+  if (h < 1) return 'under-1h';
+  if (h < 3) return '1-3h';
+  if (h < 6) return '3-6h';
+  if (h < 12) return '6-12h';
+  return '12-24h';
+}
+// Async connect rule: sender must be visible now (fresh location);
+// peer must be visible now OR recently active (24h), within radius
+// by last known location. Exact locations never leave the server.
+function canContact(user, peer, radius, now = Date.now()) {
+  if (!isVisibleNow(user, now) || user.lat == null || peer.lat == null) return false;
+  // Peer: not hidden (flag on / grace) and active within 24h.
+  if (!visibleFlagOn(peer, now) || now - lastActiveAt(peer) > RECENT_MS) return false;
+  return haversineM(user.lat, user.lng, peer.lat, peer.lng) <= radius;
+}
 function haversineM(aLat, aLng, bLat, bLng) {
   const R = 6371000, toRad = d => d * Math.PI / 180;
   const dLat = toRad(bLat - aLat), dLng = toRad(bLng - aLng);
@@ -531,6 +608,99 @@ function readSession(req) {
   } catch { return null; }
 }
 
+// ---------- web push (VAPID + aes128gcm, zero dependencies) ----------
+const b64u = buf => Buffer.from(buf).toString('base64url');
+const fromB64u = str => Buffer.from(str, 'base64url');
+function vapidJwt(endpoint) {
+  const header = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const payload = b64u(JSON.stringify({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: VAPID_SUBJECT,
+  }));
+  const pub = fromB64u(VAPID_PUBLIC_KEY); // 0x04 || x || y
+  const key = crypto.createPrivateKey({ format: 'jwk', key: {
+    kty: 'EC', crv: 'P-256',
+    x: b64u(pub.subarray(1, 33)), y: b64u(pub.subarray(33, 65)),
+    d: VAPID_PRIVATE_KEY,
+  }});
+  const sig = crypto.sign('sha256', Buffer.from(`${header}.${payload}`),
+    { key, dsaEncoding: 'ieee-p1363' });
+  return `${header}.${payload}.${b64u(sig)}`;
+}
+// RFC 8291 aes128gcm payload encryption.
+function encryptPushPayload(sub, plaintext) {
+  const uaPublic = fromB64u(sub.p256dh);
+  const authSecret = fromB64u(sub.auth);
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const asPublic = ecdh.getPublicKey(); // uncompressed 65 bytes
+  const shared = ecdh.computeSecret(uaPublic);
+  const keyInfo = Buffer.concat([
+    Buffer.from('WebPush: info\0'), uaPublic, asPublic]);
+  const ikm = Buffer.from(crypto.hkdfSync('sha256', shared, authSecret, keyInfo, 32));
+  const salt = crypto.randomBytes(16);
+  const cek = Buffer.from(crypto.hkdfSync('sha256', ikm, salt,
+    Buffer.from('Content-Encoding: aes128gcm\0'), 16));
+  const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt,
+    Buffer.from('Content-Encoding: nonce\0'), 12));
+  const cipher = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  const record = Buffer.concat([Buffer.from(plaintext), Buffer.from([2])]); // delimiter
+  const encrypted = Buffer.concat([cipher.update(record), cipher.final(),
+    cipher.getAuthTag()]);
+  const header = Buffer.alloc(16 + 4 + 1);
+  salt.copy(header, 0);
+  header.writeUInt32BE(4096, 16); // record size
+  header[20] = asPublic.length;
+  return Buffer.concat([header, asPublic, encrypted]);
+}
+async function sendPushToUser(sub, payloadObj) {
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return;
+  let subs;
+  try { subs = await store.pushSubsFor(sub); }
+  catch { return; } // table not created yet — push simply off
+  const plaintext = JSON.stringify(payloadObj);
+  await Promise.all(subs.map(async s => {
+    try {
+      const res = await fetch(s.endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `vapid t=${vapidJwt(s.endpoint)}, k=${VAPID_PUBLIC_KEY}`,
+          'Content-Encoding': 'aes128gcm',
+          'Content-Type': 'application/octet-stream',
+          TTL: '86400', Urgency: 'normal',
+        },
+        body: encryptPushPayload(s, plaintext),
+      });
+      if (res.status === 404 || res.status === 410) {
+        await store.deletePushSub(s.endpoint).catch(() => {});
+      }
+    } catch { /* push service unreachable — in-app unread still works */ }
+  }));
+}
+// New-nearby push: when someone becomes live, tell people within 5 km
+// who were active in the last 24h. Max 1/hour/recipient, 20 recipients.
+const nearbyPushLog = new Map(); // recipient sub -> last push ts
+async function notifyNearbyOfArrival(user) {
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || user.lat == null) return;
+  const now = Date.now();
+  let blocks = [];
+  try { blocks = await store.blocksFor(user.google_sub); } catch { /* ignore */ }
+  const targets = (await store.recentlyActive(now - RECENT_MS))
+    .filter(o => o.google_sub !== user.google_sub && o.lat != null &&
+      visibleFlagOn(o, now) &&
+      !isBlockedPair(blocks, user.google_sub, o.google_sub) &&
+      haversineM(user.lat, user.lng, o.lat, o.lng) <= 5000 &&
+      now - (nearbyPushLog.get(o.google_sub) || 0) > 3600000)
+    .slice(0, 20);
+  for (const o of targets) {
+    nearbyPushLog.set(o.google_sub, now);
+    sendPushToUser(o.google_sub, {
+      title: 'Vibzi', body: 'Someone new is near you 👋 Open Vibzi to see who.', url: '/',
+    }).catch(() => {});
+  }
+}
+
 // ---------- http plumbing ----------
 function sendJson(res, status, obj, extraHeaders = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders });
@@ -588,7 +758,8 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (p === '/api/config') {
-      return sendJson(res, 200, { googleClientId: GOOGLE_CLIENT_ID });
+      return sendJson(res, 200, { googleClientId: GOOGLE_CLIENT_ID,
+        vapidPublicKey: VAPID_PUBLIC_KEY || null });
     }
     if (p === '/api/auth/google' && req.method === 'POST') {
       if (!GOOGLE_CLIENT_ID) return sendJson(res, 503, { error: 'google-not-configured' });
@@ -716,9 +887,10 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const wasVisible = Boolean(user.visible_until && user.visible_until > Date.now());
+      const wasLive = isLive(user);
       user.lat = lat; user.lng = lng;
       user.last_fix_at = Date.now();
-      user.visible_until = Date.now() + VISIBLE_MS;
+      user.visible_until = Date.now() + VISIBLE_FLAG_MS; // until Hide
       // Streak: consecutive IST days going visible.
       const istDate = offsetDays => new Date(
         Date.now() + 5.5 * 3600000 + offsetDays * 86400000).toISOString().slice(0, 10);
@@ -733,6 +905,7 @@ const server = http.createServer(async (req, res) => {
       user.last_visible_date = today;
       const savedVisible = await store.upsertUser(user);
       if (!wasVisible) bump('visible');
+      if (!wasLive) notifyNearbyOfArrival(user).catch(() => {});
       return sendJson(res, 200, { visible: true, visibleUntil: user.visible_until,
         streak_days: savedVisible.streak_days ?? user.streak_days });
     }
@@ -748,34 +921,48 @@ const server = http.createServer(async (req, res) => {
         ? Number(url.searchParams.get('radius')) : 500;
       // Mutual visibility: you only see people while you are visible too.
       if (!user.visible_until || user.visible_until <= Date.now() || user.lat == null) {
-        return sendJson(res, 200, { visible: false, people: [] });
+        return sendJson(res, 200, { visible: false, people: [], recent: [] });
       }
       let blocks = [];
       try { blocks = await store.blocksFor(user.google_sub); }
       catch (err) { if (!chatNotSetUp(err)) throw err; }
-      const others = (await store.allVisible())
+      const now = Date.now();
+      const personCard = (o, dist, extra) => ({
+        chat: chatToken(o.google_sub),
+        name: o.name, photo_url: o.photo_url || null, handles: o.handles || [],
+        complete: isCompleteProfile(o),
+        ...(o.gender ? { gender: o.gender } : {}), // only if they set it
+        ...(o.status ? { status: o.status } : {}),
+        ...(o.campus ? { campus: o.campus } : {}),
+        ...(o.voice_status ? { voice_status: o.voice_status } : {}),
+        ...((o.streak_days || 0) >= 2 ? { streak_days: o.streak_days } : {}),
+        distance: distanceBucket(dist), // bucket only, never exact
+        ...extra,
+      });
+      const within = list => list
         .filter(o => o.google_sub !== user.google_sub && o.lat != null &&
           !isBlockedPair(blocks, user.google_sub, o.google_sub))
-        .map(o => {
-          const dist = haversineM(user.lat, user.lng, o.lat, o.lng);
-          return { o, dist };
-        })
+        .map(o => ({ o, dist: haversineM(user.lat, user.lng, o.lat, o.lng) }))
         .filter(({ dist }) => dist <= radius)
-        .sort((a, b) => a.dist - b.dist)
-        .map(({ o, dist }) => ({
-          chat: chatToken(o.google_sub),
-          name: o.name, photo_url: o.photo_url || null, handles: o.handles || [],
-          complete: isCompleteProfile(o),
-          ...(o.gender ? { gender: o.gender } : {}), // only if they set it
-          ...(o.status ? { status: o.status } : {}),
-          ...(o.campus ? { campus: o.campus } : {}),
-          ...(o.voice_status ? { voice_status: o.voice_status } : {}),
-          ...((o.streak_days || 0) >= 2 ? { streak_days: o.streak_days } : {}),
-          distance: distanceBucket(dist), // bucket only, never exact
+        .sort((a, b) => a.dist - b.dist);
+      // Pool: everyone active in last 24h. Live = flag on + fix fresh
+      // (<=30 min). Recently active = flag on (not hidden) but stale,
+      // handles required, coarse buckets only, no radar sector.
+      const pool = within(await store.recentlyActive(now - RECENT_MS))
+        .filter(({ o }) => visibleFlagOn(o, now));
+      const others = pool.filter(({ o }) => isLive(o, now))
+        .map(({ o, dist }) => personCard(o, dist, {
           ring: dist < radius / 3 ? 1 : dist < (2 * radius) / 3 ? 2 : 3,
           sector: bearingSector(user.lat, user.lng, o.lat, o.lng),
         }));
-      return sendJson(res, 200, { visible: true, radius, people: others });
+      const recent = pool
+        .filter(({ o }) => !isLive(o, now) && (o.handles || []).length)
+        .slice(0, 50)
+        .map(({ o, dist }) => personCard(o, dist, {
+          recently_active: true,
+          active_ago: activeAgoBucket(lastActiveAt(o), now),
+        }));
+      return sendJson(res, 200, { visible: true, radius, people: others, recent });
     }
     // ---------- chat ----------
     if (p === '/api/chats' && req.method === 'GET') {
@@ -886,13 +1073,11 @@ const server = http.createServer(async (req, res) => {
         if (chatMatch[2] === 'wave' && req.method === 'POST') {
           if (blocked) return sendJson(res, 403, { error: 'blocked' });
           const { radius } = await readBody(req);
-          // Wave always requires both visible now and within radius,
-          // even if a conversation already exists.
+          // Wave: sender visible now; peer visible now OR recently
+          // active (24h), within radius — async connect.
           const r = [250, 500, 1000, 2000, 5000, 10000, 25000, 50000].includes(Number(radius)) ? Number(radius) : 500;
           const now = Date.now();
-          const bothVisible = user.visible_until > now && peer.visible_until > now &&
-            user.lat != null && peer.lat != null;
-          if (!bothVisible || haversineM(user.lat, user.lng, peer.lat, peer.lng) > r) {
+          if (!canContact(user, peer, r, now)) {
             return sendJson(res, 403, { error: 'not-nearby' });
           }
           const hourAgo = now - 3600000;
@@ -916,6 +1101,9 @@ const server = http.createServer(async (req, res) => {
           }
           const m = await store.insertMessage(user.google_sub, peer.google_sub, '👋 Wave');
           bump('messages');
+          sendPushToUser(peer.google_sub, {
+            title: 'Vibzi', body: `${user.name} waved at you 👋`, url: '/',
+          }).catch(() => {});
           wavePairLog.set(pairKey, now);
           waveLog.set(user.google_sub, [...myWaves, now]);
           return sendJson(res, 200, { ok: true, message: {
@@ -944,21 +1132,22 @@ const server = http.createServer(async (req, res) => {
           if (rateLimited(user.google_sub)) {
             return sendJson(res, 429, { error: 'rate-limited' });
           }
-          // First message: both must be visible now and within radius.
-          // Existing conversations can continue even if someone hid.
+          // First message: sender visible now; peer visible now OR
+          // recently active (24h), within radius. Existing
+          // conversations can continue even if someone hid.
           const existing = await store.messagesBetween(user.google_sub, peer.google_sub);
           if (!existing.length) {
             const r = [250, 500, 1000, 2000, 5000, 10000, 25000, 50000].includes(Number(radius)) ? Number(radius) : 500;
-            const now = Date.now();
-            const bothVisible = user.visible_until > now && peer.visible_until > now &&
-              user.lat != null && peer.lat != null;
-            if (!bothVisible || haversineM(user.lat, user.lng, peer.lat, peer.lng) > r) {
+            if (!canContact(user, peer, r)) {
               return sendJson(res, 403, { error: 'not-nearby' });
             }
           }
           recordSend(user.google_sub);
           const m = await store.insertMessage(user.google_sub, peer.google_sub, text);
           bump('messages');
+          sendPushToUser(peer.google_sub, {
+            title: user.name, body: text.slice(0, 120), url: '/',
+          }).catch(() => {});
           return sendJson(res, 200, { message: {
             id: m.id, mine: true, body: m.body, created_at: m.created_at } });
         }
@@ -970,6 +1159,36 @@ const server = http.createServer(async (req, res) => {
         }
         throw err;
       }
+    }
+    if (p === '/api/push/subscribe' && req.method === 'POST') {
+      const user = await requireUser(req, res); if (!user) return;
+      if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+        return sendJson(res, 503, { error: 'push-not-configured' });
+      }
+      const { subscription } = await readBody(req);
+      const endpoint = subscription?.endpoint;
+      const p256dh = subscription?.keys?.p256dh;
+      const auth = subscription?.keys?.auth;
+      let ok = typeof endpoint === 'string' && endpoint.length < 1000 &&
+        typeof p256dh === 'string' && p256dh.length < 200 &&
+        typeof auth === 'string' && auth.length < 100;
+      if (ok) { try { ok = new URL(endpoint).protocol === 'https:'; } catch { ok = false; } }
+      if (!ok) return sendJson(res, 400, { error: 'bad-subscription' });
+      try {
+        await store.upsertPushSub(user.google_sub, endpoint, p256dh, auth);
+      } catch (err) {
+        if (chatNotSetUp(err)) return sendJson(res, 503, { error: 'push-not-set-up' });
+        throw err;
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/push/unsubscribe' && req.method === 'POST') {
+      const user = await requireUser(req, res); if (!user) return;
+      const { endpoint } = await readBody(req);
+      if (typeof endpoint === 'string') {
+        await store.deletePushSub(endpoint).catch(() => {});
+      }
+      return sendJson(res, 200, { ok: true });
     }
     if (p === '/api/stats' && req.method === 'GET') {
       const user = await requireUser(req, res); if (!user) return;

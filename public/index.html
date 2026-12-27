@@ -221,6 +221,16 @@
       <button id="addIdLaterBtn" class="ghost-btn"></button>
     </div>
   </div>
+  <!-- Notification prompt: after Go visible, if permission not granted -->
+  <div id="notifSheet" class="sheet-backdrop" hidden>
+    <div class="sheet add-id-sheet" role="dialog" aria-modal="true" aria-labelledby="notifTitle">
+      <div class="add-id-icon" aria-hidden="true">🔔</div>
+      <div id="notifTitle" class="person-name"></div>
+      <p id="notifBody" class="add-id-body"></p>
+      <button id="notifEnableBtn" class="primary-btn"></button>
+      <button id="notifLaterBtn" class="ghost-btn"></button>
+    </div>
+  </div>
   <!-- Incoming wave popup -->
   <div id="waveSheet" class="sheet-backdrop" hidden>
     <div class="sheet wave-sheet" role="dialog" aria-modal="true" aria-labelledby="waveTitle">

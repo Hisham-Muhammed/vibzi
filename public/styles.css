@@ -339,3 +339,9 @@ html[data-theme="dark"] .nearby-count { background: #1d6a3c; color: #f7efdd; }
 .wave-hand { font-size: 44px; animation: wave-hand 0.6s ease-in-out 3; transform-origin: 70% 80%; }
 @keyframes wave-hand { 0%,100% { transform: rotate(0); } 50% { transform: rotate(22deg); } }
 .wave-sheet .primary-btn { background: var(--orange); margin-top: 16px; }
+
+/* Recently active (async connect) */
+.recent-title { margin-top: 26px; }
+.recent-note { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 4px 2px 12px; }
+.recent-card { opacity: .82; }
+.recent-card .person-photo { filter: saturate(.75); }
