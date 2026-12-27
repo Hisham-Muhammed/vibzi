@@ -406,6 +406,47 @@ async function getStats() {
   }), { visits: 0, uniques: 0, signups: 0, visible: 0, messages: 0 });
   const all = await store.allUsers();
   const visibleNow = all.filter(u => u.visible_until && u.visible_until > Date.now()).length;
+  // Aggregate proximity insight from last known lat/lng (admin-only).
+  // Only counts leave the server — never individual locations.
+  const located = all.filter(u =>
+    typeof u.lat === 'number' && typeof u.lng === 'number' &&
+    Number.isFinite(u.lat) && Number.isFinite(u.lng) &&
+    Math.abs(u.lat) <= 90 && Math.abs(u.lng) <= 180);
+  // Cap pair computation sensibly as the user base grows; a latitude
+  // pre-filter skips the haversine for pairs that cannot be within 50 km.
+  const MAX_PROXIMITY_USERS = 5000;
+  const proxUsers = located.slice(0, MAX_PROXIMITY_USERS);
+  const pairCounts = { within_1km: 0, within_5km: 0, within_10km: 0,
+                       within_25km: 0, within_50km: 0 };
+  const hasNeighbor10 = new Set(), hasNeighbor50 = new Set();
+  const LAT_50KM_DEG = 0.45; // ~50 km of latitude
+  for (let i = 0; i < proxUsers.length; i++) {
+    for (let j = i + 1; j < proxUsers.length; j++) {
+      const a = proxUsers[i], b = proxUsers[j];
+      if (Math.abs(a.lat - b.lat) > LAT_50KM_DEG) continue;
+      const d = haversineM(a.lat, a.lng, b.lat, b.lng);
+      if (d > 50000) continue;
+      pairCounts.within_50km++;
+      hasNeighbor50.add(i); hasNeighbor50.add(j);
+      if (d <= 25000) pairCounts.within_25km++;
+      if (d <= 10000) {
+        pairCounts.within_10km++;
+        hasNeighbor10.add(i); hasNeighbor10.add(j);
+      }
+      if (d <= 5000) pairCounts.within_5km++;
+      if (d <= 1000) pairCounts.within_1km++;
+    }
+  }
+  const proximity = {
+    users_with_location: located.length,
+    pairs: pairCounts,
+    users_with_neighbor: {
+      within_10km: hasNeighbor10.size,
+      within_50km: hasNeighbor50.size,
+    },
+    computed_users: proxUsers.length,
+    capped: located.length > MAX_PROXIMITY_USERS,
+  };
   // Admin-only registered-users list: name + self-declared handles/campus
   // only. Never email, google_sub or location.
   const users = all
@@ -421,7 +462,7 @@ async function getStats() {
       last_visible: u.last_visible_date || null,
     }));
   return { today: clean[clean.length - 1], days: clean, totals,
-           registered: all.length, visible_now: visibleNow, users };
+           registered: all.length, visible_now: visibleNow, proximity, users };
 }
 
 // ---------- helpers ----------

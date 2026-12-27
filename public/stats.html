@@ -77,6 +77,8 @@ async function load() {
   }
   const d = await res.json();
   const t = d.today, tot = d.totals;
+  const px = d.proximity || { users_with_location: 0, pairs: {}, users_with_neighbor: {} };
+  const pp = px.pairs || {}, pn = px.users_with_neighbor || {};
   const rows = [...d.days].reverse().map(r =>
     `<tr${r.date === t.date ? ' class="today"' : ''}><td>${r.date}${r.date === t.date ? ' (today)' : ''}</td>` +
     `<td>${r.visits}</td><td>${r.uniques}</td><td>${r.signups}</td><td>${r.visible}</td><td>${r.messages}</td></tr>`
@@ -86,6 +88,21 @@ async function load() {
       ${card(d.visible_now ?? 0, '🟢 Visible now', true)}
       ${card(d.registered, 'Registered users')}
     </div>
+    <h2>📍 How close are users? (last known location)</h2>
+    <div class="cards">
+      ${card(px.users_with_location ?? 0, 'Users with a saved location', true)}
+      ${card(pn.within_10km ?? 0, 'Users with someone within 10 km')}
+      ${card(pn.within_50km ?? 0, 'Users with someone within 50 km')}
+    </div>
+    <div class="cards" style="margin-top:12px">
+      ${card(pp.within_1km ?? 0, 'Pairs within 1 km')}
+      ${card(pp.within_5km ?? 0, 'Pairs within 5 km')}
+      ${card(pp.within_10km ?? 0, 'Pairs within 10 km')}
+      ${card(pp.within_25km ?? 0, 'Pairs within 25 km')}
+      ${card(pp.within_50km ?? 0, 'Pairs within 50 km')}
+    </div>
+    <p class="note">Based on each user's last known location from when they went visible.
+    Counts only — no individual locations are shown.${px.capped ? ' Computed over the first ' + px.computed_users + ' located users.' : ''}</p>
     <h2>Today (${t.date})</h2>
     <div class="cards">
       ${card(t.visits, 'Page visits', true)}
