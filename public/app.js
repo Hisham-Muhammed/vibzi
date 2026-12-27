@@ -72,7 +72,7 @@ const STRINGS = {
     confirmDelete1: 'Delete your Vibzi account? Your profile, IDs, chats and blocks will be removed permanently.',
     confirmDelete2: 'Really delete? This cannot be undone.',
     deleteFailed: 'Account could not be deleted. Try again.',
-    completeProfile: 'Complete profile',
+    completeProfile: 'Complete profile', tickSent: 'Sent', tickSeen: 'Seen',
     icebreakerTitle: 'Say hi 👋',
     icebreakers: ['Hi 👋 Which course are you in?', 'Shall we go for chai? ☕',
       'Did you come for the fest?', 'Can I follow you on Insta?'],
@@ -169,7 +169,7 @@ const STRINGS = {
     confirmDelete1: 'Vibzi account delete cheyyano? Profile, IDs, chats, blocks ellaam permanent aayi pokum.',
     confirmDelete2: 'Sherikkum delete cheyyano? Pinne thirichu kittilla.',
     deleteFailed: 'Account delete cheyyan pattiyilla. Veendum try cheyyu.',
-    completeProfile: 'Complete profile',
+    completeProfile: 'Complete profile', tickSent: 'Ayachu', tickSeen: 'Kandu',
     icebreakerTitle: 'Hi parayu 👋',
     icebreakers: ['Hi 👋 eethu course aanu?', 'Chai kudikkaan pokaam? ☕',
       'Fest-inu vannathano?', 'Insta follow cheyyaamo?'],
@@ -493,7 +493,7 @@ async function refreshChats() {
         <img class="person-photo" src="${c.photo_url || '/logo.svg'}" alt="">
         <div class="chat-row-main">
           <div class="person-name">${escapeHtml(c.name)}${completeBadge(c)}</div>
-          <div class="chat-last">${escapeHtml(c.lastBody)}</div>
+          <div class="chat-last">${c.lastMine ? tickHtml(c.lastSeen) + ' ' : ''}${escapeHtml(c.lastBody)}</div>
         </div>
         ${c.unread ? `<span class="chat-unread">${c.unread}</span>` : ''}
       </div>`).join('')
@@ -523,6 +523,9 @@ function openThread(peer) {
   clearInterval(threadPollTimer);
   threadPollTimer = setInterval(loadThread, 2500);
 }
+function tickHtml(seen) {
+  return ` <span class="tick${seen ? ' seen' : ''}" title="${seen ? t().tickSeen : t().tickSent}" aria-label="${seen ? t().tickSeen : t().tickSent}">${seen ? '✓✓' : '✓'}</span>`;
+}
 async function loadThread() {
   if (!currentThread) return;
   try {
@@ -536,7 +539,7 @@ async function loadThread() {
       window.scrollY + window.innerHeight > document.body.scrollHeight - 300;
     box.innerHTML = data.messages.map(m => `
       <div class="bubble ${m.mine ? 'mine' : 'theirs'}">${escapeHtml(m.body)}
-        <div class="bubble-time">${new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+        <div class="bubble-time">${new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${m.mine ? tickHtml(m.seen) : ''}</div>
       </div>`).join('') || `<div class="empty-note">${t().noChats}</div>`;
     renderIcebreakers(!data.messages.length);
     if (nearBottom) window.scrollTo(0, document.body.scrollHeight);
@@ -579,7 +582,7 @@ async function sendThreadMessage() {
   const box = $('threadMessages');
   const empty = box.querySelector('.empty-note'); if (empty) empty.remove();
   box.insertAdjacentHTML('beforeend',
-    `<div class="bubble mine">${escapeHtml(body)}<div class="bubble-time">${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></div>`);
+    `<div class="bubble mine">${escapeHtml(body)}<div class="bubble-time">${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${tickHtml(false)}</div></div>`);
   window.scrollTo(0, document.body.scrollHeight);
   try {
     await api(`/api/chats/${currentThread.chat}/messages`, {

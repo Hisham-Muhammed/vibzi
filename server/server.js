@@ -1012,6 +1012,8 @@ const server = http.createServer(async (req, res) => {
               name: peer?.name || 'Vibzi user', photo_url: peer?.photo_url || null,
               complete: isCompleteProfile(peer),
               lastBody: c.last.body.slice(0, 80), lastAt: c.last.created_at,
+              lastMine: c.last.sender_sub === user.google_sub,
+              lastSeen: !!c.last.read_at,
               unread: c.unread,
             };
           });
@@ -1126,12 +1128,16 @@ const server = http.createServer(async (req, res) => {
           wavePairLog.set(pairKey, now);
           waveLog.set(user.google_sub, [...myWaves, now]);
           return sendJson(res, 200, { ok: true, message: {
-            id: m.id, mine: true, body: m.body, created_at: m.created_at } });
+            id: m.id, mine: true, body: m.body, created_at: m.created_at,
+            seen: false, seen_at: null } });
         }
         if (chatMatch[2] === 'messages' && req.method === 'GET') {
           if (blocked) return sendJson(res, 403, { error: 'blocked' });
           const msgs = await store.messagesBetween(user.google_sub, peer.google_sub);
-          await store.markRead(user.google_sub, peer.google_sub);
+          // Mark peer's messages seen (read_at). Graceful if the
+          // column is missing: ticks just stay single.
+          try { await store.markRead(user.google_sub, peer.google_sub); }
+          catch { /* seen ticks degrade, chat still works */ }
           return sendJson(res, 200, {
             peer: { chat: chatToken(peer.google_sub), name: peer.name,
                     photo_url: peer.photo_url || null,
@@ -1139,6 +1145,7 @@ const server = http.createServer(async (req, res) => {
             messages: msgs.map(m => ({
               id: m.id, mine: m.sender_sub === user.google_sub,
               body: m.body, created_at: m.created_at,
+              seen: !!m.read_at, seen_at: m.read_at || null,
             })),
           });
         }
@@ -1168,7 +1175,8 @@ const server = http.createServer(async (req, res) => {
             title: user.name, body: text.slice(0, 120), url: '/',
           }).catch(() => {});
           return sendJson(res, 200, { message: {
-            id: m.id, mine: true, body: m.body, created_at: m.created_at } });
+            id: m.id, mine: true, body: m.body, created_at: m.created_at,
+            seen: false, seen_at: null } });
         }
         return sendJson(res, 404, { error: 'not-found' });
       } catch (err) {
