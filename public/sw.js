@@ -1,6 +1,9 @@
 'use strict';
 /* Vibzi service worker: Web Push notifications only (no caching, so
    the app always loads fresh). */
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { /* plain text */ }
@@ -10,6 +13,8 @@ self.addEventListener('push', event => {
     icon: '/logo.svg',
     badge: '/logo.svg',
     tag: data.tag || 'vibzi',
+    renotify: true,
+    vibrate: [120, 60, 120],
     data: { url: data.url || '/' },
   }));
 });

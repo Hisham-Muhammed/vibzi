@@ -655,12 +655,20 @@ function encryptPushPayload(sub, plaintext) {
   return Buffer.concat([header, asPublic, encrypted]);
 }
 async function sendPushToUser(sub, payloadObj) {
-  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return;
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+    console.warn('[vibzi] push skipped: VAPID keys not configured');
+    return { subscriptions: 0, results: [] };
+  }
   let subs;
   try { subs = await store.pushSubsFor(sub); }
-  catch { return; } // table not created yet — push simply off
+  catch (err) { // table not created yet — push simply off
+    console.warn('[vibzi] push subs lookup failed:', err.message);
+    return { subscriptions: 0, results: [] };
+  }
+  if (!subs.length) console.log('[vibzi] push: recipient has no subscription');
   const plaintext = JSON.stringify(payloadObj);
-  await Promise.all(subs.map(async s => {
+  const results = await Promise.all(subs.map(async s => {
+    const host = (() => { try { return new URL(s.endpoint).host; } catch { return '?'; } })();
     try {
       const res = await fetch(s.endpoint, {
         method: 'POST',
@@ -668,15 +676,24 @@ async function sendPushToUser(sub, payloadObj) {
           Authorization: `vapid t=${vapidJwt(s.endpoint)}, k=${VAPID_PUBLIC_KEY}`,
           'Content-Encoding': 'aes128gcm',
           'Content-Type': 'application/octet-stream',
-          TTL: '86400', Urgency: 'normal',
+          TTL: '86400', Urgency: 'high',
         },
         body: encryptPushPayload(s, plaintext),
       });
+      console.log(`[vibzi] push -> ${host} status ${res.status}`);
       if (res.status === 404 || res.status === 410) {
         await store.deletePushSub(s.endpoint).catch(() => {});
+      } else if (!res.ok) {
+        console.warn(`[vibzi] push rejected ${res.status}:`,
+          (await res.text().catch(() => '')).slice(0, 200));
       }
-    } catch { /* push service unreachable — in-app unread still works */ }
+      return res.status;
+    } catch (err) {
+      console.warn(`[vibzi] push -> ${host} failed:`, err.message);
+      return 0;
+    }
   }));
+  return { subscriptions: subs.length, results };
 }
 // New-nearby push: when someone becomes live, tell ALL registered
 // users within 10 km (by last known location) who enabled push alerts,
@@ -1207,7 +1224,17 @@ const server = http.createServer(async (req, res) => {
         if (chatNotSetUp(err)) return sendJson(res, 503, { error: 'push-not-set-up' });
         throw err;
       }
+      console.log('[vibzi] push subscription saved via',
+        (() => { try { return new URL(endpoint).host; } catch { return '?'; } })());
       return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/push/test' && req.method === 'POST') {
+      const user = await requireUser(req, res); if (!user) return;
+      const out = await sendPushToUser(user.google_sub, {
+        title: 'Vibzi', body: 'Test notification 🔔 Alerts are working!',
+        url: '/', tag: 'vibzi-test',
+      });
+      return sendJson(res, 200, { ok: true, ...out });
     }
     if (p === '/api/push/unsubscribe' && req.method === 'POST') {
       const user = await requireUser(req, res); if (!user) return;

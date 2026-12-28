@@ -98,6 +98,10 @@ const STRINGS = {
     notifBody: 'Turn on alerts for waves, messages and people near you — even when Vibzi is closed. On iPhone, first Add to Home Screen, then turn on alerts inside the app.',
     notifEnable: 'Turn on alerts', notifLater: 'Later',
     notifOn: 'Alerts on 🔔',
+    notifFailed: 'Alerts could not be turned on. On iPhone: Add to Home Screen first, open Vibzi from there, then turn on alerts.',
+    notifTest: '🔔 Test notification',
+    notifTestSent: 'Test sent — close Vibzi and check your notifications',
+    notifTestNone: 'No alert subscription on this phone yet. Turn on alerts first.',
     nearbyTeaser: n => `👋 ${n} ${n === 1 ? 'person was' : 'people were'} near you recently — Go visible to connect`,
   },
   ml: {
@@ -195,6 +199,10 @@ const STRINGS = {
     notifBody: 'Wave, message, aduthu puthiya aal — Vibzi close cheythittum alerts varum. iPhone aanenkil aadyam Add to Home Screen cheythu, app-inu ullil ninnu alerts on aakku.',
     notifEnable: 'Alerts on aakku', notifLater: 'Pinneedu',
     notifOn: 'Alerts on aayi 🔔',
+    notifFailed: 'Alerts on aakkan pattiyilla. iPhone aanenkil: aadyam Add to Home Screen cheyyu, avide ninnu Vibzi open cheythu alerts on aakku.',
+    notifTest: '🔔 Test notification',
+    notifTestSent: 'Test ayachu — Vibzi close cheythu notification varunnundo nokku',
+    notifTestNone: 'Ee phone-il alert subscription illa. Aadyam alerts on aakku.',
     nearbyTeaser: n => `👋 Aduthu recently ${n} peru undaayirunnu — connect cheyyan Visible aaku`,
   },
 };
@@ -332,6 +340,7 @@ function applyLanguage() {
   $('goVisibleBtn').textContent = t().goVisible;
   $('hideBtn').textContent = t().hideMe;
   $('inviteBtn').textContent = t().invite;
+  $('notifTestBtn').textContent = t().notifTest;
   $('addIdTitle').textContent = t().addIdTitle;
   $('addIdBody').textContent = t().addIdBody;
   $('addIdBtn').textContent = t().addIdBtn;
@@ -754,7 +763,14 @@ $('inviteBtn').onclick = inviteFriends;
 
 /* ---------- browser notifications (app-open alerts only) ---------- */
 const NOTIF_DISMISS_KEY = 'vibzi-notif-dismissed-at';
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches ||
+  navigator.standalone === true;
 function maybePromptNotifications() {
+  // iPhone Safari tab: Notification/PushManager do not exist until the
+  // site is Added to Home Screen — still show the sheet so the user
+  // learns that step instead of silently getting no closed-app alerts.
+  if (isIOS && !isStandalone) { $('notifSheet').hidden = false; return; }
   if (!('Notification' in window) || Notification.permission !== 'default') return;
   try {
     const dismissedAt = Number(localStorage.getItem(NOTIF_DISMISS_KEY) || 0);
@@ -765,12 +781,16 @@ function maybePromptNotifications() {
 $('notifEnableBtn').onclick = async () => {
   $('notifSheet').hidden = true;
   try {
+    if (!('Notification' in window) || !('PushManager' in window)) {
+      showToast(t().notifFailed); // e.g. iPhone browser tab, not installed
+      return;
+    }
     const perm = await Notification.requestPermission();
     if (perm === 'granted') {
-      await ensurePushSubscription();
-      showToast(t().notifOn);
+      const ok = await ensurePushSubscription();
+      showToast(ok ? t().notifOn : t().notifFailed);
     } else localStorage.setItem(NOTIF_DISMISS_KEY, String(Date.now()));
-  } catch { /* unsupported — in-app toast still works */ }
+  } catch { showToast(t().notifFailed); }
 };
 /* Real Web Push: service worker + VAPID subscription saved server-side,
    so waves/messages/new-nearby arrive even when the app is closed.
@@ -789,24 +809,53 @@ function urlBase64ToUint8Array(base64) {
   return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
 }
 async function ensurePushSubscription() {
-  if (!('PushManager' in window) || Notification.permission !== 'granted') return;
-  const reg = swRegistration || await registerServiceWorker();
-  if (!reg) return;
+  if (!('PushManager' in window) || !('Notification' in window) ||
+      Notification.permission !== 'granted') return false;
   try {
+    await registerServiceWorker();
+    // subscribe() needs an ACTIVE service worker; register() alone can
+    // resolve while it is still installing, which silently failed before.
+    const reg = await navigator.serviceWorker.ready;
     const { vapidPublicKey } = await api('/api/config');
-    if (!vapidPublicKey) return; // push not configured on server yet
+    if (!vapidPublicKey) return false; // push not configured on server yet
+    const key = urlBase64ToUint8Array(vapidPublicKey);
     let sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      // A subscription made with a different VAPID key can never receive
+      // our pushes (push service rejects them) — replace it.
+      const existing = sub.options?.applicationServerKey
+        ? new Uint8Array(sub.options.applicationServerKey) : null;
+      const sameKey = existing && existing.length === key.length &&
+        existing.every((b, i) => b === key[i]);
+      if (!sameKey) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        applicationServerKey: key,
       });
     }
     await api('/api/push/subscribe', {
       method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }),
     });
-  } catch { /* push table may not exist yet; app-open alerts still work */ }
+    return true;
+  } catch (err) {
+    console.warn('push subscription failed', err);
+    return false;
+  }
 }
+$('notifTestBtn').onclick = async () => {
+  try {
+    if ('Notification' in window && Notification.permission === 'default') {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { showToast(t().notifFailed); return; }
+    }
+    const subscribed = await ensurePushSubscription();
+    if (!subscribed) { showToast(t().notifFailed); return; }
+    const out = await api('/api/push/test', { method: 'POST', body: '{}' });
+    showToast(out.subscriptions ? t().notifTestSent : t().notifTestNone);
+  } catch { showToast(t().notifFailed); }
+};
 $('notifLaterBtn').onclick = () => {
   $('notifSheet').hidden = true;
   try { localStorage.setItem(NOTIF_DISMISS_KEY, String(Date.now())); } catch {}
